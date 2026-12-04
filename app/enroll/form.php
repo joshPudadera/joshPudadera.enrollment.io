@@ -194,11 +194,79 @@ include __DIR__ . '/header.php';
           </div>
           <div class="enroll-field">
             <label>Religion <span class="req">*</span></label>
-            <input type="text" name="religion" placeholder="e.g. Roman Catholic" required/>
+            <select name="_religion_select" id="religionSelect" required onchange="toggleOtherReligion(this)">
+              <option value="">Select…</option>
+              <option>Roman Catholic</option>
+              <option>Iglesia ni Cristo</option>
+              <option>Islam</option>
+              <option>Evangelical / Born Again Christian</option>
+              <option>Seventh-day Adventist</option>
+              <option>Philippine Independent Church (Aglipayan)</option>
+              <option>Church of Christ (Ang Dating Daan)</option>
+              <option>Jehovah's Witnesses</option>
+              <option>The Church of Jesus Christ of Latter-day Saints</option>
+              <option>Baptist</option>
+              <option>Methodist</option>
+              <option>Pentecostal / Charismatic</option>
+              <option>Buddhism</option>
+              <option>None / Non-religious</option>
+              <option value="__other__">Other…</option>
+            </select>
+            <input type="text" id="religionOther" name="religion_other"
+                   placeholder="Please specify your religion"
+                   style="display:none;margin-top:8px;"
+                   oninput="syncOtherReligion(this)"/>
+            <input type="hidden" name="religion" id="religionValue"/>
           </div>
           <div class="enroll-field">
             <label>Place of Birth <span class="req">*</span></label>
-            <input type="text" name="place_of_birth" placeholder="City / Municipality" required/>
+            <input type="text" name="place_of_birth" id="placeOfBirth"
+                   placeholder="City / Municipality" required
+                   list="ph-cities-list" autocomplete="off"/>
+            <datalist id="ph-cities-list">
+              <!-- Metro Manila -->
+              <option value="Manila"><option value="Quezon City"><option value="Caloocan">
+              <option value="Las Piñas"><option value="Makati"><option value="Malabon">
+              <option value="Mandaluyong"><option value="Marikina"><option value="Muntinlupa">
+              <option value="Navotas"><option value="Parañaque"><option value="Pasay">
+              <option value="Pasig"><option value="Pateros"><option value="San Juan">
+              <option value="Taguig"><option value="Valenzuela">
+              <!-- Luzon -->
+              <option value="Angeles City"><option value="Antipolo"><option value="Bacoor">
+              <option value="Baguio"><option value="Batangas City"><option value="Biñan">
+              <option value="Cabanatuan"><option value="Calamba"><option value="Cauayan">
+              <option value="Dagupan"><option value="Dasmariñas"><option value="General Santos">
+              <option value="Ilagan"><option value="Imus"><option value="Iriga">
+              <option value="Laoag"><option value="Legazpi"><option value="Ligao">
+              <option value="Lucena"><option value="Mabalacat"><option value="Masbate City">
+              <option value="Meycauayan"><option value="Muñoz"><option value="Naga (Camarines Sur)">
+              <option value="Olongapo"><option value="Palayan"><option value="Puerto Princesa">
+              <option value="San Fernando (La Union)"><option value="San Fernando (Pampanga)">
+              <option value="San Jose (Nueva Ecija)"><option value="San Pablo"><option value="Santa Rosa">
+              <option value="Santiago"><option value="Tabaco"><option value="Tagaytay">
+              <option value="Tagum"><option value="Tarlac City"><option value="Trece Martires">
+              <option value="Tuguegarao"><option value="Urdaneta">
+              <!-- Visayas -->
+              <option value="Bacolod"><option value="Bago"><option value="Bayawan">
+              <option value="Bohol (Tagbilaran)"><option value="Cadiz"><option value="Canlaon">
+              <option value="Cebu City"><option value="Danao"><option value="Dumaguete">
+              <option value="Escalante"><option value="Himamaylan"><option value="Iloilo City">
+              <option value="Kabankalan"><option value="La Carlota"><option value="Lapu-Lapu">
+              <option value="Mandaue"><option value="Ormoc"><option value="Passi">
+              <option value="Roxas City"><option value="Sagay"><option value="San Carlos (Negros Occidental)">
+              <option value="Silay"><option value="Sipalay"><option value="Talisay (Cebu)">
+              <option value="Talisay (Negros Occidental)"><option value="Tacloban"><option value="Toledo">
+              <option value="Victorias">
+              <!-- Mindanao -->
+              <option value="Butuan"><option value="Cagayan de Oro"><option value="Cotabato City">
+              <option value="Davao City"><option value="Digos"><option value="Dipolog">
+              <option value="El Salvador"><option value="Gingoog"><option value="Iligan">
+              <option value="Kidapawan"><option value="Koronadal"><option value="Malaybalay">
+              <option value="Marawi"><option value="Mati"><option value="Ozamiz">
+              <option value="Pagadian"><option value="Panabo"><option value="Samal">
+              <option value="Surigao City"><option value="Tangub"><option value="Valencia (Bukidnon)">
+              <option value="Zamboanga City">
+            </datalist>
           </div>
         </div>
       </div>
@@ -338,15 +406,34 @@ include __DIR__ . '/header.php';
           </div>
           <div class="enroll-field">
             <label>Last Year Level Completed <span class="req">*</span></label>
-            <input type="text" name="last_year_level" placeholder="e.g. Grade 12 / 3rd Year" required/>
+            <input type="text" name="last_year_level" placeholder="e.g. Grade 12 / 3rd Year"
+                   required list="year-level-list" autocomplete="off"/>
+            <datalist id="year-level-list">
+              <option value="Grade 11"><option value="Grade 12">
+              <option value="1st Year"><option value="2nd Year">
+              <option value="3rd Year"><option value="4th Year">
+              <option value="5th Year">
+            </datalist>
           </div>
           <div class="enroll-field">
             <label>School Year Graduated <span class="req">*</span></label>
-            <input type="text" name="grad_year" placeholder="e.g. 2024–2025" required/>
+            <input type="text" name="grad_year" placeholder="e.g. 2024–2025"
+                   required list="grad-year-list" autocomplete="off"/>
+            <datalist id="grad-year-list">
+              <?php
+              $cur = (int)date('Y');
+              for ($y = $cur; $y >= $cur - 10; $y--) {
+                  echo '<option value="' . $y . '–' . ($y+1) . '">';
+                  echo '<option value="' . $y . '">';
+              }
+              ?>
+            </datalist>
           </div>
           <div class="enroll-field">
             <label>General Average / GPA <span class="req">*</span></label>
-            <input type="text" name="general_average" placeholder="e.g. 88.5" required/>
+            <input type="number" name="general_average" placeholder="e.g. 88.5"
+                   required min="60" max="100" step="0.01"
+                   oninput="if(this.value>100)this.value=100;if(this.value&&this.value<0)this.value=''"/>
           </div>
           <div class="enroll-field">
             <label>Honors / Awards Received</label>
@@ -546,12 +633,26 @@ include __DIR__ . '/header.php';
     // 1. Required empty fields
     pane.querySelectorAll('[required]').forEach(function(el) {
       if (el.id === 'birthdayValue') return;
+      if (el.id === 'religionValue') return;   // validated separately below
+      if (el.name === '_religion_select') return; // handled via hidden field
       if (!el.value.trim()) {
         var lbl = fieldLabel(el);
         markErr(el, lbl + ' is required.');
         errors.push(lbl + ' is required.');
       }
     });
+
+    // 1b. Religion hidden value
+    if (tabId === 'student') {
+      var relVal = document.getElementById('religionValue');
+      if (relVal && !relVal.value.trim()) {
+        var selEl  = document.getElementById('religionSelect');
+        var othEl  = document.getElementById('religionOther');
+        var target = (selEl && selEl.value === '__other__') ? othEl : selEl;
+        if (target) markErr(target, 'Religion is required.');
+        errors.push('Religion is required.');
+      }
+    }
 
     // 2. Phone fields in this tab — exactly 11 digits
     Object.keys(PHONE_FIELDS).forEach(function(name) {
@@ -623,6 +724,95 @@ include __DIR__ . '/header.php';
       goToTab('school');
     }
   });
+  // ── Datalist: only show suggestions after typing, not on click ──
+  (function() {
+    // Map: input id → array of option values
+    var DATALISTS = {
+      'placeOfBirth': document.querySelectorAll('#ph-cities-list option'),
+      'grad_year_input': document.querySelectorAll('#grad-year-list option'),
+      'year_level_input': document.querySelectorAll('#year-level-list option'),
+    };
+
+    // Map input name → id for the year/school fields (they don't have IDs yet)
+    var nameToDatalist = {
+      'last_year_level': 'year-level-list',
+      'grad_year':       'grad-year-list',
+    };
+
+    function setupLazyDatalist(inputEl, datalistId) {
+      var dl = document.getElementById(datalistId);
+      if (!inputEl || !dl) return;
+
+      // Store all options then remove them
+      var allOptions = Array.from(dl.querySelectorAll('option'));
+      allOptions.forEach(function(o){ dl.removeChild(o); });
+
+      inputEl.addEventListener('focus', function() {
+        // Keep empty on focus — only populate after typing
+      });
+
+      inputEl.addEventListener('input', function() {
+        var val = this.value.trim();
+        // Remove existing options
+        while (dl.firstChild) dl.removeChild(dl.firstChild);
+        if (val.length === 0) return; // nothing typed yet
+        // Re-add all — browser filters by what's typed
+        allOptions.forEach(function(o){ dl.appendChild(o.cloneNode(true)); });
+      });
+
+      inputEl.addEventListener('blur', function() {
+        // Clear on blur so next focus starts empty again
+        while (dl.firstChild) dl.removeChild(dl.firstChild);
+      });
+    }
+
+    // Place of birth
+    setupLazyDatalist(document.getElementById('placeOfBirth'), 'ph-cities-list');
+
+    // Last year level & grad year — find by name
+    Object.keys(nameToDatalist).forEach(function(nm) {
+      var el = document.querySelector('[name="' + nm + '"]');
+      setupLazyDatalist(el, nameToDatalist[nm]);
+    });
+  })();
+  function toggleOtherReligion(sel) {
+    var otherInput = document.getElementById('religionOther');
+    var hiddenVal  = document.getElementById('religionValue');
+    if (sel.value === '__other__') {
+      otherInput.style.display = 'block';
+      otherInput.required = true;
+      sel.required = false;          // the select is now "Other", value will come from text
+      hiddenVal.value = '';
+      otherInput.focus();
+    } else {
+      otherInput.style.display = 'none';
+      otherInput.required = false;
+      otherInput.value = '';
+      sel.required = true;
+      hiddenVal.value = sel.value;
+    }
+  }
+  window.toggleOtherReligion = toggleOtherReligion;
+
+  function syncOtherReligion(input) {
+    document.getElementById('religionValue').value = input.value.trim();
+  }
+  window.syncOtherReligion = syncOtherReligion;
+
+  // On load: sync hidden religion value from select default
+  (function() {
+    var sel = document.getElementById('religionSelect');
+    if (sel && sel.value && sel.value !== '__other__') {
+      document.getElementById('religionValue').value = sel.value;
+    }
+    // Keep hidden value in sync whenever select changes
+    if (sel) sel.addEventListener('change', function() {
+      if (this.value !== '__other__') {
+        document.getElementById('religionValue').value = this.value;
+      }
+    });
+  })();
+
 }());
 </script>
 </body>

@@ -216,24 +216,14 @@ $_cred_email_ok  = false;
 $_cred_error     = '';
 
 if ($new_pre_reg_id) {
-    // ── Detect must_change_password column (some hosts deny ALTER) ──
-    $col_check = $conn->query(
-        "SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE()
-           AND TABLE_NAME   = 'users'
-           AND COLUMN_NAME  = 'must_change_password'"
-    );
-    $_has_mcp = $col_check && (int)$col_check->fetch_assoc()['cnt'] > 0;
+    // ── Ensure must_change_password column exists ─────────────
+    // Use SHOW COLUMNS — works on all hosts, unlike information_schema
+    $_mcp_res = $conn->query("SHOW COLUMNS FROM users LIKE 'must_change_password'");
+    $_has_mcp = $_mcp_res && $_mcp_res->num_rows > 0;
     if (!$_has_mcp) {
-        // Try to add it — may fail if the DB user lacks ALTER privilege
         @$conn->query("ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0");
-        $col_check = $conn->query(
-            "SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
-             WHERE TABLE_SCHEMA = DATABASE()
-               AND TABLE_NAME   = 'users'
-               AND COLUMN_NAME  = 'must_change_password'"
-        );
-        $_has_mcp = $col_check && (int)$col_check->fetch_assoc()['cnt'] > 0;
+        $_mcp_res = $conn->query("SHOW COLUMNS FROM users LIKE 'must_change_password'");
+        $_has_mcp = $_mcp_res && $_mcp_res->num_rows > 0;
     }
 
     // Build username:  fLast#YY0000001
@@ -248,31 +238,52 @@ if ($new_pre_reg_id) {
     $_temp_pass  = '#' . $_last2 . '8080';
     $_hash       = password_hash($_temp_pass, PASSWORD_DEFAULT);
 
-    // Check if email already exists
-    $_use_email = $email;
-    $ec = $conn->prepare('SELECT id, role FROM users WHERE email=? LIMIT 1');
+    // Check if this exact email already has a student account
+    $_use_email       = $email;
+    $_account_created = false;
+
+    $ec = $conn->prepare('SELECT id, role, username FROM users WHERE email=? LIMIT 1');
     $ec->bind_param('s', $email); $ec->execute();
     $_eu = $ec->get_result()->fetch_assoc(); $ec->close();
 
-    $_account_created = false;
-
     if ($_eu) {
         if ($_eu['role'] === 'admin') {
-            // Admin email collision — prefix to keep separate
+            // Admin email collision — prefix to avoid conflict, then INSERT
             $_use_email = 'stu' . $new_pre_reg_id . '.' . $email;
             // fall through to INSERT below
-        } else {
-            // Existing student account — reuse it, no new INSERT needed
-            $_existing_uid = (int)$_eu['id'];
-            $ulk2 = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
-            $ulk2->bind_param('ii', $_existing_uid, $new_pre_reg_id);
-            $ulk2->execute(); $ulk2->close();
-            $uq = $conn->prepare('SELECT username FROM users WHERE id=? LIMIT 1');
-            $uq->bind_param('i', $_existing_uid); $uq->execute();
-            $ur = $uq->get_result()->fetch_assoc(); $uq->close();
-            $_cred_username  = $ur['username'] ?? '';
-            $_cred_pass      = $_temp_pass;
-            $_account_created = true; // skip INSERT
+        } elseif ($_eu['role'] === 'student') {
+            // A student account with this email already exists.
+            // Only reuse it if username matches what we'd generate (same person re-submitting).
+            // If it's a different person who happened to share the email, create a new account
+            // with a unique email suffix.
+            $_existing_uid  = (int)$_eu['id'];
+            $_existing_uname = $_eu['username'] ?? '';
+
+            // Check: does this existing account belong to this same applicant?
+            // (user_id link or the generated username matches)
+            $own_check = $conn->prepare('SELECT id FROM pre_registrations WHERE user_id=? AND id!=? LIMIT 1');
+            $own_check->bind_param('ii', $_existing_uid, $new_pre_reg_id);
+            $own_check->execute();
+            $_has_other_app = $own_check->get_result()->num_rows > 0;
+            $own_check->close();
+
+            if ($_has_other_app) {
+                // Different person sharing the email — create separate account with prefixed email
+                $_use_email = 'stu' . $new_pre_reg_id . '.' . $email;
+                // fall through to INSERT below
+            } else {
+                // Same person re-submitting — link the existing account
+                $ulk2 = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
+                $ulk2->bind_param('ii', $_existing_uid, $new_pre_reg_id);
+                $ulk2->execute(); $ulk2->close();
+                $_cred_username  = $_existing_uname;
+                $_cred_pass      = $_temp_pass;
+                $_account_created = true;
+            }
+        }
+        // staff role — treat same as admin, prefix and INSERT
+        if (!$_account_created && $_eu['role'] === 'staff') {
+            $_use_email = 'stu' . $new_pre_reg_id . '.' . $email;
         }
     }
 
