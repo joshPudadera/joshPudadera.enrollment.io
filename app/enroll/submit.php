@@ -60,44 +60,59 @@ $year = $last_yr ?: '1st Year';
 if ($atype === 'College') $year = '1st Year';
 
 // ── Ensure all columns exist (idempotent) ─────────────────────
+// ── Ensure all required columns exist (MySQL 5.7 safe) ───────
+// information_schema check avoids "IF NOT EXISTS" which MySQL 5.7 doesn't support for columns.
+$_tbl = 'pre_registrations';
+$_existing_cols = [];
+$_col_res = $conn->query(
+    "SELECT COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$_tbl'"
+);
+if ($_col_res) while ($_cr = $_col_res->fetch_assoc()) $_existing_cols[] = $_cr['COLUMN_NAME'];
+
+$_needed_cols = [
+    'user_id'            => "INT UNSIGNED NULL DEFAULT NULL",
+    'cross_status'       => "ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'",
+    'student_type'       => "VARCHAR(30) DEFAULT NULL",
+    'middle_name'        => "VARCHAR(100) DEFAULT NULL",
+    'suffix'             => "VARCHAR(20) DEFAULT NULL",
+    'sex'                => "VARCHAR(20) DEFAULT NULL",
+    'civil_status'       => "VARCHAR(30) DEFAULT NULL",
+    'nationality'        => "VARCHAR(80) DEFAULT NULL",
+    'religion'           => "VARCHAR(100) DEFAULT NULL",
+    'place_of_birth'     => "VARCHAR(200) DEFAULT NULL",
+    'address'            => "VARCHAR(300) DEFAULT NULL",
+    'branch'             => "VARCHAR(100) DEFAULT NULL",
+    'prev_school_address'=> "VARCHAR(200) DEFAULT NULL",
+    'grad_year'          => "VARCHAR(20) DEFAULT NULL",
+    'general_average'    => "VARCHAR(20) DEFAULT NULL",
+    'honors'             => "VARCHAR(150) DEFAULT NULL",
+    'father_first_name'  => "VARCHAR(100) DEFAULT NULL",
+    'father_last_name'   => "VARCHAR(100) DEFAULT NULL",
+    'father_middle_name' => "VARCHAR(100) DEFAULT NULL",
+    'father_occupation'  => "VARCHAR(150) DEFAULT NULL",
+    'father_phone'       => "VARCHAR(30) DEFAULT NULL",
+    'mother_first_name'  => "VARCHAR(100) DEFAULT NULL",
+    'mother_last_name'   => "VARCHAR(100) DEFAULT NULL",
+    'mother_middle_name' => "VARCHAR(100) DEFAULT NULL",
+    'mother_occupation'  => "VARCHAR(150) DEFAULT NULL",
+    'mother_phone'       => "VARCHAR(30) DEFAULT NULL",
+    'guardian_name'      => "VARCHAR(150) DEFAULT NULL",
+    'guardian_relation'  => "VARCHAR(80) DEFAULT NULL",
+    'guardian_phone'     => "VARCHAR(30) DEFAULT NULL",
+    'emergency_name'     => "VARCHAR(150) DEFAULT NULL",
+    'emergency_relation' => "VARCHAR(80) DEFAULT NULL",
+    'emergency_phone'    => "VARCHAR(30) DEFAULT NULL",
+];
+foreach ($_needed_cols as $_col => $_def) {
+    if (!in_array($_col, $_existing_cols)) {
+        $conn->query("ALTER TABLE `$_tbl` ADD COLUMN `$_col` $_def");
+    }
+}
+// MODIFY (safe — always run; these change type/null-ability not column existence)
 @$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN user_id INT UNSIGNED NULL DEFAULT NULL");
 @$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN applicant_type ENUM('College','Senior High') DEFAULT NULL");
 @$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS cross_status ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS student_type VARCHAR(30) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS middle_name VARCHAR(100) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS suffix VARCHAR(20) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS sex VARCHAR(20) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS civil_status VARCHAR(30) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS nationality VARCHAR(80) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS religion VARCHAR(100) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS place_of_birth VARCHAR(200) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS address VARCHAR(300) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS branch VARCHAR(100) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS prev_school_address VARCHAR(200) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS grad_year VARCHAR(20) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS general_average VARCHAR(20) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS honors VARCHAR(150) DEFAULT NULL");
-// Father
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS father_first_name VARCHAR(100) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS father_last_name VARCHAR(100) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS father_middle_name VARCHAR(100) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS father_occupation VARCHAR(150) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS father_phone VARCHAR(30) DEFAULT NULL");
-// Mother
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS mother_first_name VARCHAR(100) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS mother_last_name VARCHAR(100) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS mother_middle_name VARCHAR(100) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS mother_occupation VARCHAR(150) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS mother_phone VARCHAR(30) DEFAULT NULL");
-// Guardian
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS guardian_name VARCHAR(150) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS guardian_relation VARCHAR(80) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS guardian_phone VARCHAR(30) DEFAULT NULL");
-// Emergency
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS emergency_name VARCHAR(150) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS emergency_relation VARCHAR(80) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS emergency_phone VARCHAR(30) DEFAULT NULL");
 
 $uid = $user_id > 0 ? (int)$user_id : null;
 
@@ -137,10 +152,25 @@ if ($uid !== null) {
 $stmt = $conn->prepare("INSERT INTO pre_registrations ($cols) VALUES ($vals)");
 $stmt->bind_param($types, ...$params);
 if (!$stmt->execute()) {
-    error_log('pre_registrations insert failed: ' . $conn->error);
+    error_log('pre_registrations insert failed: ' . $stmt->error . ' | SQL error: ' . $conn->error);
 }
 $new_pre_reg_id = (int)$conn->insert_id;
 $stmt->close();
+
+if (!$new_pre_reg_id) {
+    // Critical: without a pre_reg row, nothing else in the pipeline can happen.
+    // Log it clearly so the host's error_log shows why.
+    error_log('[BCP submit] CRITICAL: pre_registrations insert produced no ID. MySQL said: ' . $conn->error);
+    $conn->close();
+    $_SESSION['enroll_ref']      = $ref;
+    $_SESSION['enroll_username'] = '';
+    $_SESSION['enroll_pass']     = '';
+    $_SESSION['enroll_email_ok'] = false;
+    $_SESSION['enroll_db_error'] = true;
+    unset($_SESSION['enroll']);
+    header('Location: confirmation.php?db_error=1');
+    exit;
+}
 
 // ── Auto cross-enrollment check on submission ─────────────────
 // If the student's name has no conflict with existing approved/enrolled
@@ -181,8 +211,16 @@ $_cred_pass      = '';
 $_cred_email_ok  = false;
 
 if ($new_pre_reg_id) {
-    // Ensure must_change_password column exists
-    @$conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password TINYINT(1) NOT NULL DEFAULT 0");
+    // Ensure must_change_password column exists (MySQL 5.7 safe — no IF NOT EXISTS for columns)
+    $col_check = $conn->query(
+        "SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME   = 'users'
+           AND COLUMN_NAME  = 'must_change_password'"
+    );
+    if ($col_check && (int)$col_check->fetch_assoc()['cnt'] === 0) {
+        $conn->query("ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0");
+    }
 
     // Build username:  fLast#YY0000001
     $_year2     = date('y');
@@ -196,62 +234,58 @@ if ($new_pre_reg_id) {
     $_temp_pass  = '#' . $_last2 . '8080';
     $_hash       = password_hash($_temp_pass, PASSWORD_DEFAULT);
 
-    // Determine email to use — avoid collisions with admin accounts
+    // Check if email already exists
     $_use_email = $email;
     $ec = $conn->prepare('SELECT id, role FROM users WHERE email=? LIMIT 1');
     $ec->bind_param('s', $email); $ec->execute();
     $_eu = $ec->get_result()->fetch_assoc(); $ec->close();
 
+    $_account_created = false;
+
     if ($_eu) {
-        // A user with this email already exists
         if ($_eu['role'] === 'admin') {
-            // Admin email — create with prefixed email to avoid collision
+            // Admin email collision — prefix to keep separate
             $_use_email = 'stu' . $new_pre_reg_id . '.' . $email;
+            // fall through to INSERT below
         } else {
-            // Existing student account — link it directly instead of creating a new one
+            // Existing student account — reuse it, no new INSERT needed
             $_existing_uid = (int)$_eu['id'];
             $ulk2 = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
             $ulk2->bind_param('ii', $_existing_uid, $new_pre_reg_id);
             $ulk2->execute(); $ulk2->close();
-            // Retrieve their username for the confirmation page
             $uq = $conn->prepare('SELECT username FROM users WHERE id=? LIMIT 1');
             $uq->bind_param('i', $_existing_uid); $uq->execute();
             $ur = $uq->get_result()->fetch_assoc(); $uq->close();
-            $_cred_username = $ur['username'] ?? '';
-            $_cred_pass     = $_temp_pass; // same deterministic formula
-            goto send_email_block;
+            $_cred_username  = $ur['username'] ?? '';
+            $_cred_pass      = $_temp_pass;
+            $_account_created = true; // skip INSERT
         }
     }
 
-    // Check for duplicate username and make it unique if needed
-    $_final_username = $_username;
-    $ucheck = $conn->prepare('SELECT id FROM users WHERE username=? LIMIT 1');
-    $ucheck->bind_param('s', $_final_username); $ucheck->execute();
-    if ($ucheck->get_result()->num_rows > 0) {
-        // Append pre_reg_id to guarantee uniqueness
-        $_final_username = $_username . '_' . $new_pre_reg_id;
+    if (!$_account_created) {
+        // Check for duplicate username and make it unique if needed
+        $ucheck = $conn->prepare('SELECT id FROM users WHERE username=? LIMIT 1');
+        $ucheck->bind_param('s', $_username); $ucheck->execute();
+        if ($ucheck->get_result()->num_rows > 0) {
+            $_username = $_username . '_' . $new_pre_reg_id;
+        }
+        $ucheck->close();
+
+        $ins = $conn->prepare("INSERT INTO users (username,email,first_name,last_name,password_hash,role,must_change_password) VALUES (?,?,?,?,?,'student',1)");
+        $ins->bind_param('sssss', $_username, $_use_email, $first, $last, $_hash);
+        if ($ins->execute()) {
+            $_new_uid = (int)$conn->insert_id;
+            $ins->close();
+            $ulk = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
+            $ulk->bind_param('ii', $_new_uid, $new_pre_reg_id);
+            $ulk->execute(); $ulk->close();
+            $_cred_username = $_username;
+            $_cred_pass     = $_temp_pass;
+        } else {
+            error_log('Failed to create student account for pre_reg_id=' . $new_pre_reg_id . ': ' . $conn->error);
+            $ins->close();
+        }
     }
-    $ucheck->close();
-    $_username = $_final_username;
-
-    $ins = $conn->prepare("INSERT INTO users (username,email,first_name,last_name,password_hash,role,must_change_password) VALUES (?,?,?,?,?,'student',1)");
-    $ins->bind_param('sssss', $_username, $_use_email, $first, $last, $_hash);
-    if ($ins->execute()) {
-        $_new_uid = (int)$conn->insert_id;
-        $ins->close();
-        // Link user to pre_registration
-        $ulk = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
-        $ulk->bind_param('ii', $_new_uid, $new_pre_reg_id);
-        $ulk->execute(); $ulk->close();
-
-        $_cred_username = $_username;
-        $_cred_pass     = $_temp_pass;
-    } else {
-        error_log('Failed to create student account for pre_reg_id=' . $new_pre_reg_id . ': ' . $conn->error);
-        $ins->close();
-    }
-
-    send_email_block:
 
     // ── Send credentials email (non-fatal) ───────────────────
     if ($_cred_username) {

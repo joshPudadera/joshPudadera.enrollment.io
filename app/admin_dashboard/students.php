@@ -219,19 +219,7 @@ function pipeline_badge(array $row): string {
       </span>
     </div>
     <?php else: ?>
-    <div style="margin:0 24px 16px;background:#eff6ff;border:1.5px solid #bfdbfe;
-                border-radius:10px;padding:12px 16px;font-size:.82rem;color:#1e40af;
-                display:flex;align-items:center;gap:10px;">
-      <i class="fa-solid fa-circle-info" style="font-size:1rem;flex-shrink:0;"></i>
-      <span>
-        This list only shows students whose applications have been
-        <strong>Approved or Enrolled</strong> through the validation process.
-        To add a new student, submit an application via
-        <a href="../enrollment_tab/pre_registration.php" style="color:#2563eb;font-weight:700;">
-          Pre-Registration
-        </a> and approve it.
-      </span>
-    </div>
+    
     <?php endif; ?>
 
     <!-- Search / filter form -->
