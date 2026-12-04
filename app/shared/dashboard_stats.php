@@ -36,7 +36,7 @@ $pending_enr = $approved_enr = $enrolled_count = $rejected_enr = $waiting_count 
 $has_prereg = $conn->query("SHOW TABLES LIKE 'pre_registrations'")->num_rows > 0;
 
 if ($has_prereg) {
-    $r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Pending'");
+    $r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Processing'");
     if ($r) $pending_enr   = (int)$r->fetch_assoc()['c'];
     $r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Approved'");
     if ($r) $approved_enr  = (int)$r->fetch_assoc()['c'];

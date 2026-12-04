@@ -4,7 +4,7 @@ $course = $_GET['course'] ?? $_SESSION['enroll']['course'] ?? '';
 if (!$course) { header('Location: course.php'); exit; }
 $_SESSION['enroll']['course'] = $course;
 $branch         = $_SESSION['enroll']['branch']         ?? 'N/A';
-$applicant_type = $_SESSION['enroll']['applicant_type'] ?? 'Freshman';
+$applicant_type = $_SESSION['enroll']['applicant_type'] ?? 'College';
 
 $current_step = 5;
 include __DIR__ . '/header.php';

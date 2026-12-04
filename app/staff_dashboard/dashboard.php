@@ -17,7 +17,7 @@ $inactive_students = $total_students - $active_students;
 $pending_enr = $approved_enr = $enrolled_count = $waiting_count = 0;
 $r = $conn->query("SHOW TABLES LIKE 'pre_registrations'");
 if ($r && $r->num_rows > 0) {
-    $r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Pending'");  if ($r) $pending_enr   = (int)$r->fetch_assoc()['c'];
+    $r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Processing'"); if ($r) $pending_enr   = (int)$r->fetch_assoc()['c'];
     $r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Approved'"); if ($r) $approved_enr  = (int)$r->fetch_assoc()['c'];
     $r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Enrolled'"); if ($r) $enrolled_count = (int)$r->fetch_assoc()['c'];
     $r = $conn->query("SHOW TABLES LIKE 'waiting_list'");

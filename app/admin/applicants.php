@@ -8,7 +8,7 @@ $sess_initial = strtoupper(substr($_SESSION['first_name'] ?? 'A', 0, 1));
 
 $search = trim($_GET['q'] ?? '');
 $filter = $_GET['status'] ?? '';
-$allowed = ['Pending','Approved','Rejected','Enrolled'];
+$allowed = ['Pending','Processing','Approved','Rejected','Enrolled'];
 $filter  = in_array($filter, $allowed) ? $filter : '';
 
 $where = 'WHERE 1';
@@ -113,7 +113,7 @@ require_once __DIR__ . '/../admin_dashboard/sidebar.php';
               style="height:42px;border:1.5px solid #d0d7e2;border-radius:8px;
                      padding:0 14px;font-size:.85rem;outline:none;font-family:inherit;cursor:pointer;">
         <option value="">All Statuses</option>
-        <?php foreach (['Pending','Approved','Rejected','Enrolled'] as $s): ?>
+        <?php foreach (['Pending','Processing','Approved','Rejected','Enrolled'] as $s): ?>
         <option value="<?= $s ?>" <?= $filter===$s?'selected':'' ?>><?= $s ?></option>
         <?php endforeach; ?>
       </select>
@@ -156,12 +156,14 @@ require_once __DIR__ . '/../admin_dashboard/sidebar.php';
           <?php foreach ($applicants as $a):
             $sc = match($a['status']) {
               'Approved'=>'badge-active','Rejected'=>'badge-inactive',
-              'Enrolled'=>'','Pending'=>''
+              'Enrolled'=>'','Pending'=>'','Processing'=>''
             };
-            $ps = in_array($a['status'],['Pending','Enrolled']) ?
+            $ps = in_array($a['status'],['Pending','Processing','Enrolled']) ?
               ($a['status']==='Enrolled'
                 ? 'background:#eff6ff;color:#2563eb;padding:3px 10px;border-radius:20px;font-size:.72rem;font-weight:600;'
-                : 'background:#fff7ed;color:#d97706;padding:3px 10px;border-radius:20px;font-size:.72rem;font-weight:600;')
+                : ($a['status']==='Processing'
+                  ? 'background:#f0fdf4;color:#16a34a;padding:3px 10px;border-radius:20px;font-size:.72rem;font-weight:600;'
+                  : 'background:#fff7ed;color:#d97706;padding:3px 10px;border-radius:20px;font-size:.72rem;font-weight:600;'))
               : '';
           ?>
           <tr style="cursor:pointer;" onclick="window.location='applicant_docs.php?id=<?= $a['id'] ?>'">
@@ -170,6 +172,34 @@ require_once __DIR__ . '/../admin_dashboard/sidebar.php';
                 <?= htmlspecialchars($a['first_name'].' '.$a['last_name']) ?>
               </div>
               <div style="font-size:.72rem;color:#aaa;"><?= htmlspecialchars($a['email']) ?></div>
+              <?php
+              $stype_colors = [
+                'New Regular' => ['#dcfce7','#16a34a'],
+                'Transferee'  => ['#fff7ed','#d97706'],
+                'Returnee'    => ['#faf5ff','#7c3aed'],
+              ];
+              $atype_colors = [
+                'College'     => ['#eff6ff','#2563eb'],
+                'Senior High' => ['#f0fdf4','#059669'],
+              ];
+              $a_atype = $a['applicant_type'] ?? null;
+              $a_stype = $a['student_type']   ?? null;
+              if ($a_atype || $a_stype): ?>
+              <div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:5px;">
+                <?php if ($a_atype): [$abg,$aclr] = $atype_colors[$a_atype] ?? ['#f3f4f6','#6b7280']; ?>
+                <span style="background:<?= $abg ?>;color:<?= $aclr ?>;padding:2px 7px;
+                             border-radius:20px;font-size:.65rem;font-weight:700;">
+                  <?= htmlspecialchars($a_atype) ?>
+                </span>
+                <?php endif; ?>
+                <?php if ($a_stype): [$sbg,$sclr] = $stype_colors[$a_stype] ?? ['#f3f4f6','#6b7280']; ?>
+                <span style="background:<?= $sbg ?>;color:<?= $sclr ?>;padding:2px 7px;
+                             border-radius:20px;font-size:.65rem;font-weight:700;">
+                  <?= htmlspecialchars($a_stype) ?>
+                </span>
+                <?php endif; ?>
+              </div>
+              <?php endif; ?>
             </td>
             <td>
               <code style="font-size:.75rem;background:#f3f4f6;padding:2px 8px;border-radius:4px;color:#1a3a8c;">

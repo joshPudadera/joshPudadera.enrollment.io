@@ -23,7 +23,7 @@ $filter_course = trim($_GET['course'] ?? '');
 $rows_per_page = 10;
 $page          = max(1, (int)($_GET['page'] ?? 1));
 
-$pending_where = "p.status = 'Approved' AND p.grade_confirmed = 1 AND e.id IS NULL";
+$pending_where = "p.status = 'Approved' AND e.id IS NULL";
 if ($search) {
     $esc = $conn->real_escape_string($search);
     $pending_where .= " AND (p.first_name LIKE '%$esc%' OR p.last_name LIKE '%$esc%'
@@ -55,6 +55,31 @@ $res = $conn->query(
      LIMIT $rows_per_page OFFSET $offset"
 );
 if ($res) while ($r = $res->fetch_assoc()) $apps[] = $r;
+
+// For returnees, look up old enrollment ID from students table by name
+foreach ($apps as &$app) {
+    $app['old_id_number'] = null;
+    if (strtolower(trim($app['student_type'] ?? '')) === 'returnee') {
+        $fn_e = $conn->real_escape_string(trim($app['first_name']));
+        $ln_e = $conn->real_escape_string(trim($app['last_name']));
+        $pid  = (int)$app['id'];
+        $old = $conn->query(
+            "SELECT e.id_number
+             FROM students s
+             LEFT JOIN enrollments e ON e.pre_reg_id = s.pre_reg_id
+             WHERE LOWER(TRIM(s.first_name)) = LOWER('$fn_e')
+               AND LOWER(TRIM(s.last_name))  = LOWER('$ln_e')
+               AND s.pre_reg_id != $pid
+               AND e.id_number IS NOT NULL
+             ORDER BY e.enrolled_at DESC
+             LIMIT 1"
+        );
+        if ($old && $row = $old->fetch_assoc()) {
+            $app['old_id_number'] = $row['id_number'];
+        }
+    }
+}
+unset($app);
 
 // Recently generated (last 20)
 $enrolled = [];
@@ -111,20 +136,6 @@ $not_grade = (int)$conn->query(
       <h2 class="page-title"><i class="fa-solid fa-id-badge"></i> ID Number Generation</h2>
     </div>
 
-    <!-- Pipeline step indicator -->
-    <?php if ($not_grade > 0): ?>
-    <div style="margin:0 24px 12px;background:#fff7ed;border:1.5px solid #fcd34d;
-                border-radius:10px;padding:10px 16px;font-size:.82rem;color:#92400e;
-                display:flex;align-items:center;gap:10px;">
-      <i class="fa-solid fa-triangle-exclamation" style="flex-shrink:0;"></i>
-      <span>
-        <strong><?= $not_grade ?> student<?= $not_grade!==1?'s':'' ?></strong>
-        still need grade level confirmation before appearing here.
-        <a href="grade_assignment.php" style="color:#d97706;font-weight:700;">Go to Grade Assignment →</a>
-      </span>
-    </div>
-    <?php endif; ?>
-
     <!-- Pending ID generation -->
     <div class="crud-card">
       <form method="GET" style="padding:0 0 16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -163,39 +174,99 @@ $not_grade = (int)$conn->query(
           <?php if ($apps): foreach ($apps as $app):
             $yr   = $app['confirmed_year_level'] ?: $app['year_level'];
             $atype = $app['applicant_type'] ?? null;
+            $stype = $app['student_type']   ?? null;
+            $old_id = $app['old_id_number'] ?? null;
+            $is_returnee = strtolower(trim($stype ?? '')) === 'returnee';
             $type_cfg = [
-                'Freshman'    => ['#dcfce7','#16a34a'],
+                'College'     => ['#dcfce7','#16a34a'],
                 'Senior High' => ['#eff6ff','#2563eb'],
                 'Octoberian'  => ['#faf5ff','#7c3aed'],
                 'Transferee'  => ['#fff7ed','#d97706'],
             ][$atype] ?? ['#f3f4f6','#6b7280'];
+            $stype_colors = [
+                'New Regular' => ['#dcfce7','#16a34a'],
+                'Transferee'  => ['#fff7ed','#d97706'],
+                'Returnee'    => ['#faf5ff','#7c3aed'],
+            ];
+            [$sbg,$sclr] = $stype_colors[$stype] ?? ['#f3f4f6','#6b7280'];
           ?>
-          <tr>
+          <tr style="<?= ($is_returnee && $old_id) ? 'background:#fdf8ff;' : '' ?>">
             <td>
               <strong><?= htmlspecialchars($app['first_name'].' '.$app['last_name']) ?></strong>
               <div style="font-size:.7rem;color:#aaa;margin-top:1px;">Ref: <?= htmlspecialchars($app['ref_number'] ?? '—') ?></div>
+              <?php if ($is_returnee && $old_id): ?>
+              <div style="margin-top:5px;display:inline-flex;align-items:center;gap:6px;
+                          background:#ede9fe;border:1px solid #c4b5fd;border-radius:6px;
+                          padding:4px 9px;font-size:.7rem;color:#5b21b6;font-weight:600;">
+                <i class="fa-solid fa-rotate-left"></i>
+                Returnee · Past ID:
+                <code style="background:#fff;padding:1px 6px;border-radius:4px;letter-spacing:.04em;">
+                  <?= htmlspecialchars($old_id) ?>
+                </code>
+              </div>
+              <?php endif; ?>
             </td>
             <td style="font-size:.78rem;"><?= htmlspecialchars(preg_replace('/Bachelor of Science in /i','BS ',$app['course'])) ?></td>
             <td><?= htmlspecialchars($yr) ?></td>
             <td>
-              <?php if ($atype): ?>
-              <span style="background:<?= $type_cfg[0] ?>;color:<?= $type_cfg[1] ?>;
-                           border-radius:20px;padding:2px 8px;font-size:.7rem;font-weight:700;">
-                <?= htmlspecialchars($atype) ?>
-              </span>
-              <?php else: ?>
-              <span style="color:#aaa;font-size:.75rem;">—</span>
-              <?php endif; ?>
+              <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
+                <?php if ($atype): ?>
+                <span style="background:<?= $type_cfg[0] ?>;color:<?= $type_cfg[1] ?>;
+                             border-radius:20px;padding:2px 8px;font-size:.68rem;font-weight:700;">
+                  <?= htmlspecialchars($atype) ?>
+                </span>
+                <?php endif; ?>
+                <?php if ($stype): ?>
+                <span style="background:<?= $sbg ?>;color:<?= $sclr ?>;
+                             border-radius:20px;padding:2px 8px;font-size:.68rem;font-weight:700;">
+                  <?= htmlspecialchars($stype) ?>
+                </span>
+                <?php endif; ?>
+              </div>
             </td>
             <td style="font-size:.75rem;color:#888;"><?= date('M d, Y', strtotime($app['submitted_at'])) ?></td>
             <td>
-              <button class="btn-primary btn-gen-id"
+              <?php if ($is_returnee && $old_id): ?>
+              <!-- Returnee: offer choice of old ID or new ID -->
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                <button class="btn-gen-id btn-reuse-id"
+                        style="background:#7c3aed;color:#fff;border:none;border-radius:7px;
+                               padding:7px 14px;font-size:.78rem;font-weight:700;cursor:pointer;
+                               display:inline-flex;align-items:center;gap:5px;"
+                        data-id="<?= (int)$app['id'] ?>"
+                        data-name="<?= htmlspecialchars($app['first_name'].' '.$app['last_name']) ?>"
+                        data-course="<?= htmlspecialchars($app['course']) ?>"
+                        data-year="<?= htmlspecialchars($yr) ?>"
+                        data-old-id="<?= htmlspecialchars($old_id) ?>"
+                        data-reuse="1">
+                  <i class="fa-solid fa-rotate-left"></i> Use Old ID
+                </button>
+                <button class="btn-gen-id btn-new-id"
+                        style="background:#1a3a8c;color:#fff;border:none;border-radius:7px;
+                               padding:7px 14px;font-size:.78rem;font-weight:700;cursor:pointer;
+                               display:inline-flex;align-items:center;gap:5px;"
+                        data-id="<?= (int)$app['id'] ?>"
+                        data-name="<?= htmlspecialchars($app['first_name'].' '.$app['last_name']) ?>"
+                        data-course="<?= htmlspecialchars($app['course']) ?>"
+                        data-year="<?= htmlspecialchars($yr) ?>"
+                        data-old-id="<?= htmlspecialchars($old_id) ?>"
+                        data-reuse="0">
+                  <i class="fa-solid fa-wand-magic-sparkles"></i> Generate New
+                </button>
+              </div>
+              <?php else: ?>
+              <button class="btn-gen-id"
                       data-id="<?= (int)$app['id'] ?>"
                       data-name="<?= htmlspecialchars($app['first_name'].' '.$app['last_name']) ?>"
                       data-course="<?= htmlspecialchars($app['course']) ?>"
-                      data-year="<?= htmlspecialchars($yr) ?>">
+                      data-year="<?= htmlspecialchars($yr) ?>"
+                      data-reuse="0"
+                      style="background:#1a3a8c;color:#fff;border:none;border-radius:7px;
+                             padding:7px 14px;font-size:.78rem;font-weight:700;cursor:pointer;
+                             display:inline-flex;align-items:center;gap:5px;">
                 <i class="fa-solid fa-wand-magic-sparkles"></i> Generate ID
               </button>
+              <?php endif; ?>
             </td>
           </tr>
           <?php endforeach; else: ?>
@@ -330,14 +401,18 @@ $not_grade = (int)$conn->query(
         hideConfirm();
         if (!btn) return;
 
+        var reuse = btn.getAttribute('data-reuse') === '1';
         btn.disabled  = true;
-        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generating…';
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> ' + (reuse ? 'Restoring…' : 'Generating…');
 
         var fd = new FormData();
         fd.append('action',     'generate_id');
         fd.append('pre_reg_id', btn.getAttribute('data-id'));
         fd.append('course',     btn.getAttribute('data-course'));
         fd.append('year_level', btn.getAttribute('data-year'));
+        if (btn.getAttribute('data-reuse') === '1') {
+            fd.append('reuse_id', btn.getAttribute('data-old-id'));
+        }
 
         fetch(API, { method: 'POST', body: fd })
             .then(function(r) { return r.text(); })
@@ -351,9 +426,13 @@ $not_grade = (int)$conn->query(
                     return;
                 }
                 if (data.success) {
-                    showResult(true, 'ID Generated!',
+                    var reuse = btn.getAttribute('data-reuse') === '1';
+                    showResult(true,
+                        reuse ? 'Old ID Restored!' : 'ID Generated!',
                         'Student ID: ' + data.id_number +
-                        '\n\nSection assignment can now be completed in the next step.');
+                        (reuse ? '\n\nThe student\'s previous ID has been linked to their new enrollment.' :
+                                 '\n\nSection assignment can now be completed in the next step.')
+                    );
                     resultClose.onclick = function() {
                         resultModal.classList.remove('active');
                         window.location.href = 'section_assignment.php';
@@ -380,11 +459,17 @@ $not_grade = (int)$conn->query(
 
     document.querySelectorAll('.btn-gen-id').forEach(function(btn) {
         btn.addEventListener('click', function() {
-            showConfirm(
-                'Generate a student ID for ' + btn.getAttribute('data-name') + '? ' +
-                'Section assignment will be done in the next step.',
-                btn
-            );
+            var reuse  = btn.getAttribute('data-reuse') === '1';
+            var oldId  = btn.getAttribute('data-old-id') || '';
+            var name   = btn.getAttribute('data-name');
+            var msg = reuse
+                ? 'Restore previous ID <strong>' + oldId + '</strong> for ' + name + '?\n\nThis will link the old student ID to their new enrollment record.'
+                : (oldId
+                    ? 'Generate a <strong>new</strong> student ID for ' + name + '?\n\nTheir previous ID (' + oldId + ') will not be used.'
+                    : 'Generate a student ID for ' + name + '?\n\nSection assignment will be done in the next step.');
+            confirmMsg.innerHTML = msg.replace(/\n\n/g, '<br><br>');
+            confirmModal.classList.add('active');
+            _pendingBtn = btn;
         });
     });
 }());

@@ -48,11 +48,11 @@ $ACTIVE_NAV = $ACTIVE_NAV ?? '';
         <i class="fa-solid fa-graduation-cap"></i><span>Enrollment</span><i class="fa-solid fa-chevron-down arrow"></i>
       </button>
       <div class="dropdown-menu" id="sf-drop2">
-        <a href="<?= $APP_ROOT ?>enrollment_tab/validation.php"         class="dropdown-item">Validation</a>
         <a href="<?= $APP_ROOT ?>enrollment_tab/cross_enrollment.php"   class="dropdown-item">Cross Enrollment</a>
+        <a href="<?= $APP_ROOT ?>enrollment_tab/validation.php"         class="dropdown-item">Validation</a>
+        <a href="<?= $APP_ROOT ?>enrollment_tab/id_generation.php"      class="dropdown-item">ID Generation</a>
         <a href="<?= $APP_ROOT ?>enrollment_tab/grade_assignment.php"   class="dropdown-item">Grade Assignment</a>
         <a href="<?= $APP_ROOT ?>enrollment_tab/waiting_list.php"       class="dropdown-item">Waiting List</a>
-        <a href="<?= $APP_ROOT ?>enrollment_tab/id_generation.php"      class="dropdown-item">ID Generation</a>
         <a href="<?= $APP_ROOT ?>enrollment_tab/section_assignment.php" class="dropdown-item">Section Assignment</a>
       </div>
     </div>

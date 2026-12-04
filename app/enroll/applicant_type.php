@@ -16,8 +16,8 @@ include __DIR__ . '/header.php';
 
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px;max-width:560px;margin:0 auto 32px;">
 
-      <a href="branch.php?type=Freshman"
-         onclick="setType('Freshman')"
+      <a href="branch.php?type=College"
+         onclick="setType('College')"
          style="display:flex;flex-direction:column;align-items:center;gap:14px;
                 background:#fff;border:2px solid #e5e7eb;border-radius:14px;
                 padding:28px 20px;text-align:center;text-decoration:none;
@@ -29,7 +29,7 @@ include __DIR__ . '/header.php';
           <i class="fa-solid fa-graduation-cap" style="font-size:1.5rem;color:#16a34a;"></i>
         </div>
         <div>
-          <div style="font-size:1rem;font-weight:700;color:#1a1a2e;">Freshman</div>
+          <div style="font-size:1rem;font-weight:700;color:#1a1a2e;">College</div>
           <div style="font-size:.78rem;color:#888;margin-top:5px;line-height:1.5;">
             New college student enrolling for the first time.
           </div>

@@ -24,7 +24,7 @@ if (enrollment_tables_exist($conn)) {
     $conn->query("ALTER TABLE enrollment_documents ADD COLUMN IF NOT EXISTS redacted_path VARCHAR(500) DEFAULT NULL");
     $conn->query("ALTER TABLE enrollment_documents ADD COLUMN IF NOT EXISTS redaction_status ENUM('pending','done','failed','skipped') NOT NULL DEFAULT 'pending'");
     $conn->query("ALTER TABLE enrollment_documents MODIFY COLUMN redaction_status ENUM('pending','done','failed','skipped') NOT NULL DEFAULT 'pending'");
-    $conn->query("ALTER TABLE enrollment_documents MODIFY COLUMN document_type ENUM('Form137','BirthCertificate','ReportCard','GoodMoral','IDPhoto','Other') NOT NULL");
+    $conn->query("ALTER TABLE enrollment_documents MODIFY COLUMN document_type ENUM('Form137','BirthCertificate','ReportCard','GoodMoral','IDPhoto','TranscriptOfRecords','HonorableDismissal','NCEResult','Other') NOT NULL");
 }
 
 // ── Resolve student's pre-registration ───────────────────────
@@ -40,13 +40,14 @@ if (!empty($_SESSION['pending_pre_reg_id'])) {
 }
 
 $r = $conn->query(
-    "SELECT id, ref_number, first_name, last_name
+    "SELECT id, ref_number, first_name, last_name, applicant_type
      FROM pre_registrations WHERE user_id=$uid
      ORDER BY submitted_at DESC LIMIT 1"
 );
 if ($r && $row = $r->fetch_assoc()) {
-    $auto_ref        = $row['ref_number'] ?? '';
-    $auto_pre_reg_id = (int)$row['id'];
+    $auto_ref         = $row['ref_number'] ?? '';
+    $auto_pre_reg_id  = (int)$row['id'];
+    $applicant_type   = $row['applicant_type'] ?? '';
 }
 
 // Fallback: find by the student's email address
@@ -55,7 +56,7 @@ if (!$auto_pre_reg_id) {
     if ($email_r && $email_row = $email_r->fetch_assoc()) {
         $esc_email = $conn->real_escape_string($email_row['email']);
         $r2 = $conn->query(
-            "SELECT id, ref_number, first_name, last_name
+            "SELECT id, ref_number, first_name, last_name, applicant_type
              FROM pre_registrations
              WHERE email='$esc_email' AND (user_id IS NULL OR user_id=0)
              ORDER BY submitted_at DESC LIMIT 1"
@@ -63,7 +64,7 @@ if (!$auto_pre_reg_id) {
         if ($r2 && $row2 = $r2->fetch_assoc()) {
             $auto_ref        = $row2['ref_number'] ?? '';
             $auto_pre_reg_id = (int)$row2['id'];
-            // Link permanently so next lookup finds it by user_id
+            $applicant_type  = $row2['applicant_type'] ?? '';
             $conn->query("UPDATE pre_registrations SET user_id=$uid WHERE id=$auto_pre_reg_id");
         }
     }
@@ -129,7 +130,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['doc_file'])) {
     $doc_type = trim($_POST['document_type'] ?? '');
     $file     = $_FILES['doc_file'];
     $ext      = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-    $allowed  = ['BirthCertificate','ReportCard','GoodMoral'];
+    $allowed  = array_keys(get_slot_defs($applicant_type ?? ''));
 
     if (!$doc_type || !in_array($doc_type, $allowed)) {
         $err = 'Please select a valid document type.';
@@ -225,11 +226,31 @@ if ($auto_pre_reg_id && enrollment_tables_exist($conn)) {
 
 if (empty($msg) && !empty($_GET['msg'])) $msg = htmlspecialchars($_GET['msg']);
 
-$doc_type_labels = [
-    'BirthCertificate' => 'PSA Birth Certificate',
-    'ReportCard'       => 'Report Card (Form 138)',
-    'GoodMoral'        => 'Certificate of Good Moral Character',
-];
+function get_slot_defs(string $applicant_type): array {
+    return match($applicant_type) {
+        'Transferee' => [
+            'TranscriptOfRecords' => ['Transcript of Records',      'From your previous school.'],
+            'HonorableDismissal'  => ['Honorable Dismissal',        'Issued by your previous school.'],
+            'BirthCertificate'    => ['PSA Birth Certificate',      'PSA-authenticated copy.'],
+        ],
+        'Senior High' => [
+            'Form137'          => ['Form 137',                   'From your Junior High School.'],
+            'NCEResult'        => ['Photocopy of NCAE Result',   'Your National Career Assessment Examination result.'],
+            'BirthCertificate' => ['PSA Birth Certificate',     'PSA-authenticated copy.'],
+        ],
+        'College' => [
+            'Form137'          => ['Form 137',               'From your previous school.'],
+            'BirthCertificate' => ['PSA Birth Certificate',  'PSA-authenticated copy.'],
+        ],
+        default => [
+            'Form137'          => ['Form 137',               'From your previous school.'],
+            'BirthCertificate' => ['PSA Birth Certificate',  'PSA-authenticated copy.'],
+        ],
+    };
+}
+
+if (!isset($applicant_type)) $applicant_type = '';
+$slot_defs_all = get_slot_defs($applicant_type);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -287,12 +308,15 @@ $doc_type_labels = [
 
   <div class="content">
     <div class="page-title-bar">
-      <h2 class="page-title"><i class="fa-solid fa-upload"></i> My Documents</h2>
+      <h2 class="page-title"><i class="fa-solid fa-upload"></i>Documents</h2>
     </div>
 
     <?php if ($auto_ref): ?>
     <div style="margin:0 24px 14px;background:#f0fdf4;border:1.5px solid #86efac;border-radius:10px;padding:10px 18px;font-size:.82rem;color:#15803d;font-weight:600;">
       <i class="fa-solid fa-hashtag"></i> Reference: <strong><?= htmlspecialchars($auto_ref) ?></strong>
+      <?php if ($applicant_type): ?>
+      &nbsp;·&nbsp; <span style="color:#1e40af;"><?= htmlspecialchars($applicant_type) ?></span>
+      <?php endif; ?>
     </div>
     <?php elseif (!$auto_pre_reg_id): ?>
     <!-- Reference number lookup form -->
@@ -350,11 +374,7 @@ $doc_type_labels = [
 
       <div class="doc-slots">
       <?php
-      $slot_defs = [
-        'BirthCertificate' => ['PSA Birth Certificate',          'PSA-authenticated copy.'],
-        'ReportCard'       => ['Report Card (Form 138)',          'Most recent from previous school.'],
-        'GoodMoral'        => ['Good Moral Character Certificate','Issued by previous school or LGU.'],
-      ];
+      $slot_defs = $slot_defs_all;
       $slot_num = 0;
 
       foreach ($slot_defs as $dtype => [$dlabel, $dsub]):

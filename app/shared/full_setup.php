@@ -263,7 +263,7 @@ run($conn, "CREATE TABLE IF NOT EXISTS announcements (
 
 $alters = [
     "ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS ref_number VARCHAR(50) DEFAULT NULL",
-    "ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS applicant_type ENUM('Freshman','Senior High') DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS applicant_type ENUM('College','Senior High') DEFAULT NULL",
     "ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS transfer_year_level VARCHAR(50) DEFAULT NULL",
     "ALTER TABLE enrollment_documents ADD COLUMN IF NOT EXISTS ai_result JSON DEFAULT NULL",
     "ALTER TABLE enrollment_documents ADD COLUMN IF NOT EXISTS ai_inspected_at TIMESTAMP NULL DEFAULT NULL",
@@ -357,7 +357,7 @@ if ($_bsit_pr_count < 49) {
                 (first_name,last_name,email,phone,birthday,course,year_level,
                  applicant_type,student_type,ref_number,status,submitted_at)
              VALUES (?,?,?,?,?,'Bachelor of Science in Information Technology',
-                     '1st Year','Freshman','New Regular',?,'Approved',NOW())"
+                     '1st Year','College','New Regular',?,'Approved',NOW())"
         );
         $stmt_pr->bind_param('ssssss', $fn, $ln, $email, $phone, $bday, $ref);
         if ($stmt_pr->execute()) {

@@ -68,7 +68,7 @@ if (!empty($apps)) {
 }
 $docs = array_values($docs);
 
-$status_steps = ['Pending'=>1,'Approved'=>2,'Enrolled'=>3];
+$status_steps = ['Pending'=>1,'Processing'=>2,'Approved'=>3,'Enrolled'=>4];
 $doc_type_labels = [
     'Form137'=>'Form 137','BirthCertificate'=>'PSA Birth Certificate',
     'GoodMoral'=>'Good Moral','MedicalCert'=>'Medical Certificate',
@@ -79,7 +79,7 @@ $doc_type_labels = [
 <html lang="en">
 <head>
   <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-  <title>My Enrollment – BCP</title>
+  <title>Enrollment – BCP</title>
   <link rel="stylesheet" href="../css/dashboard.css"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"/>
 </head>
@@ -97,7 +97,7 @@ $doc_type_labels = [
 
   <div class="content">
     <div class="page-title-bar">
-      <h2 class="page-title"><i class="fa-solid fa-graduation-cap"></i> My Enrollment</h2>
+      <h2 class="page-title"><i class="fa-solid fa-graduation-cap"></i>Enrollment</h2>
     </div>
 
     <?php if (empty($apps)): ?>
@@ -115,8 +115,23 @@ $doc_type_labels = [
 
     <?php foreach ($apps as $idx => $app):
       $step   = $status_steps[$app['status']] ?? 0;
-      $sc     = match($app['status']) {'Approved'=>'#22c55e','Rejected'=>'#ef4444','Enrolled'=>'#2563eb',default=>'#f59e0b'};
-      $si     = match($app['status']) {'Approved'=>'fa-circle-check','Rejected'=>'fa-circle-xmark','Enrolled'=>'fa-id-badge',default=>'fa-clock'};
+      // For the student, "Enrolled" is when their ID has been generated
+      $enr_check = $enrollments_map[(int)$app['id']] ?? null;
+      $display_status = $app['status'];
+      if ($enr_check && $app['status'] !== 'Rejected') $display_status = 'Enrolled';
+
+      $sc     = match($display_status) {
+        'Approved' =>'#2563eb','Rejected'=>'#ef4444','Enrolled'=>'#16a34a',
+        'Processing'=>'#f59e0b',default=>'#f59e0b'
+      };
+      $si     = match($display_status) {
+        'Approved' =>'fa-circle-check','Rejected'=>'fa-circle-xmark',
+        'Enrolled' =>'fa-id-badge','Processing'=>'fa-clock',default=>'fa-clock'
+      };
+      $status_label = match($display_status) {
+        'Processing'=>'Under Review','Approved'=>'Validated',
+        'Enrolled'=>'Enrolled','Rejected'=>'Rejected',default=>$display_status
+      };
       $course_short = preg_replace('/Bachelor of Science in /i','BS ',$app['course']);
       $app_docs = array_filter($docs, fn($d) => (int)$d['pre_reg_id'] === (int)$app['id']);
       $ref_num  = !empty($app['ref_number']) ? $app['ref_number'] : ('BCP-REF-' . str_pad($app['id'], 6, '0', STR_PAD_LEFT));
@@ -170,7 +185,7 @@ $doc_type_labels = [
                      border-radius:20px;font-size:.8rem;font-weight:700;
                      background:<?= $sc ?>18;color:<?= $sc ?>;">
           <i class="fa-solid <?= $si ?>"></i>
-          <?= $app['status'] ?>
+          <?= $status_label ?>
         </span>
       </div>
 
@@ -178,7 +193,7 @@ $doc_type_labels = [
       <?php if ($app['status'] !== 'Rejected'): ?>
       <div class="enrollment-steps" style="margin:0 0 20px;padding:16px 20px;">
         <?php
-        $steps_list = [1=>'Submitted',2=>'Approved',3=>'Enrolled'];
+        $steps_list = [1=>'Submitted', 2=>'Under Review', 3=>'Validated', 4=>'Enrolled'];
         foreach ($steps_list as $sn => $sl):
           $cls = $sn < $step ? 'done' : ($sn === $step ? 'active' : '');
         ?>
@@ -206,55 +221,184 @@ $doc_type_labels = [
                   font-size:.82rem;margin-bottom:20px;">
         <?php
         $enr_data = $enrollments_map[(int)$app['id']] ?? null;
-        $fields = [
-          'Full Name'   => htmlspecialchars($app['first_name'].' '.$app['last_name']),
-          'Email'       => htmlspecialchars($app['email']),
-          'Phone'       => htmlspecialchars($app['phone']),
-          'Birthday'    => $app['birthday'],
-          'Course'      => htmlspecialchars($app['course']),
-          'Year Level'  => htmlspecialchars($app['year_level']),
-          'Prev. School'=> htmlspecialchars($app['prev_school'] ?? '—'),
-        ];
-        foreach ($fields as $lbl => $val): ?>
-        <div>
-          <div style="font-size:.68rem;color:#aaa;font-weight:600;text-transform:uppercase;margin-bottom:2px;"><?= $lbl ?></div>
-          <div style="color:#1a1a2e;"><?= $val ?></div>
-        </div>
-        <?php endforeach; ?>
 
-        <?php if ($enr_data): ?>
-        <!-- Enrollment details from admin -->
-        <div style="grid-column:1/-1;border-top:1px solid #f0f2f5;padding-top:12px;margin-top:4px;">
-          <div style="font-size:.72rem;font-weight:700;color:#1a3a8c;text-transform:uppercase;
-                      letter-spacing:.04em;margin-bottom:10px;">
-            <i class="fa-solid fa-id-badge" style="margin-right:5px;"></i>
-            Enrollment Details
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 20px;">
-            <?php
-            $enr_fields = [
-              'Student ID'  => '<code style="font-size:.88rem;font-weight:700;color:#2563eb;background:#eff6ff;padding:3px 10px;border-radius:6px;letter-spacing:.04em;">'.htmlspecialchars($enr_data['id_number']).'</code>',
-              'Section'     => $enr_data['section'] ? '<strong style="color:#1a1a2e;">'.htmlspecialchars($enr_data['section']).'</strong>' : '<span style="color:#aaa;font-style:italic;">Not yet assigned</span>',
-              'Year Level'  => htmlspecialchars($enr_data['year_level'] ?: ($app['year_level'] ?? '—')),
-              'School Year' => htmlspecialchars(($enr_data['school_year'] ?? '2025-2026').' · '.($enr_data['semester'] ?? '1st').' Semester'),
-            ];
-            foreach ($enr_fields as $lbl => $val): ?>
-            <div>
-              <div style="font-size:.68rem;color:#aaa;font-weight:600;text-transform:uppercase;margin-bottom:2px;"><?= $lbl ?></div>
-              <div><?= $val ?></div>
+        // ── Enrollment record (if ID was generated) ───────────
+        if ($enr_data): ?>
+        <div style="grid-column:1/-1;">
+          <!-- ID / Section / Year highlight bar -->
+          <div style="background:linear-gradient(135deg,#1a3a8c 0%,#2563eb 100%);
+                      border-radius:10px;padding:16px 20px;margin-bottom:16px;
+                      display:flex;align-items:center;justify-content:space-between;
+                      flex-wrap:wrap;gap:12px;box-shadow:0 3px 12px rgba(37,99,235,.22);">
+            <div style="display:flex;align-items:center;gap:14px;">
+              <i class="fa-solid fa-id-badge" style="font-size:1.6rem;color:rgba(255,255,255,.8);flex-shrink:0;"></i>
+              <div>
+                <div style="font-size:.6rem;color:rgba(255,255,255,.6);text-transform:uppercase;
+                            letter-spacing:.07em;margin-bottom:2px;">Student ID Number</div>
+                <div style="font-size:1.3rem;font-weight:800;color:#fff;
+                            letter-spacing:.1em;font-family:'Courier New',monospace;">
+                  <?= htmlspecialchars($enr_data['id_number']) ?>
+                </div>
+              </div>
             </div>
-            <?php endforeach; ?>
+            <div style="display:flex;gap:22px;flex-wrap:wrap;">
+              <div style="text-align:center;">
+                <div style="font-size:.6rem;color:rgba(255,255,255,.6);text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px;">Section</div>
+                <div style="font-size:.95rem;font-weight:700;color:#fff;">
+                  <?php if ($enr_data['section'] && $enr_data['section'] !== 'TBA'): ?>
+                    <?= htmlspecialchars($enr_data['section']) ?>
+                  <?php else: ?>
+                    <span style="font-style:italic;opacity:.55;font-size:.78rem;">TBA</span>
+                  <?php endif; ?>
+                </div>
+              </div>
+              <div style="text-align:center;">
+                <div style="font-size:.6rem;color:rgba(255,255,255,.6);text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px;">Year Level</div>
+                <div style="font-size:.95rem;font-weight:700;color:#fff;">
+                  <?= htmlspecialchars($enr_data['year_level'] ?: ($app['year_level'] ?? '—')) ?>
+                </div>
+              </div>
+              <?php if (!empty($enr_data['school_year'])): ?>
+              <div style="text-align:center;">
+                <div style="font-size:.6rem;color:rgba(255,255,255,.6);text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px;">School Year</div>
+                <div style="font-size:.82rem;font-weight:700;color:#fff;">
+                  <?= htmlspecialchars($enr_data['school_year']) ?>
+                  <?= !empty($enr_data['semester']) ? ' · ' . htmlspecialchars($enr_data['semester']) . ' Sem' : '' ?>
+                </div>
+              </div>
+              <?php endif; ?>
+            </div>
           </div>
         </div>
         <?php elseif ($app['status'] === 'Enrolled'): ?>
-        <div style="grid-column:1/-1;margin-top:8px;padding:10px 14px;
+        <div style="grid-column:1/-1;margin-bottom:12px;padding:10px 14px;
                     background:#fffbeb;border-left:3px solid #f59e0b;border-radius:6px;
                     font-size:.8rem;color:#92400e;">
           <i class="fa-solid fa-spinner fa-spin" style="margin-right:6px;"></i>
           Enrollment details are being finalized. Please check back shortly.
         </div>
         <?php endif; ?>
-      </div>
+
+        <?php
+        // ── Personal Information ───────────────────────────────
+        $section_field = fn(string $label, string $val) =>
+            "<div>
+              <div style='font-size:.62rem;color:#aaa;font-weight:600;text-transform:uppercase;
+                          letter-spacing:.04em;margin-bottom:2px;'>$label</div>
+              <div style='color:#1a1a2e;'>$val</div>
+             </div>";
+
+        $blank = fn($v) => $v && $v !== '—' ? htmlspecialchars($v) : '<span style="color:#ccc;font-style:italic;">—</span>';
+
+        // Section header helper
+        $sec_hdr = fn(string $icon, string $title) =>
+            "<div style='grid-column:1/-1;border-top:1px solid #f0f2f5;padding-top:14px;
+                         margin-top:6px;'>
+               <div style='font-size:.7rem;font-weight:700;color:#1a3a8c;text-transform:uppercase;
+                           letter-spacing:.05em;margin-bottom:10px;'>
+                 <i class='fa-solid $icon' style='margin-right:5px;'></i>$title
+               </div>
+             </div>";
+        ?>
+
+        <!-- SECTION: Personal Information -->
+        <?= $sec_hdr('fa-user', 'Personal Information') ?>
+
+        <?= $section_field('Full Name',
+            htmlspecialchars(trim(
+                $app['first_name'] . ' ' .
+                ($app['middle_name'] ?? '') . ' ' .
+                $app['last_name'] .
+                (!empty($app['suffix']) ? ', ' . $app['suffix'] : '')
+            ))) ?>
+        <?= $section_field('Date of Birth', $blank($app['birthday'] ?? null)) ?>
+        <?= $section_field('Sex', $blank($app['sex'] ?? null)) ?>
+        <?= $section_field('Civil Status', $blank($app['civil_status'] ?? null)) ?>
+        <?= $section_field('Nationality', $blank($app['nationality'] ?? null)) ?>
+        <?= $section_field('Religion', $blank($app['religion'] ?? null)) ?>
+        <?= $section_field('Place of Birth', $blank($app['place_of_birth'] ?? null)) ?>
+        <div style="grid-column:1/-1;">
+          <?= $section_field('Home Address', $blank($app['address'] ?? null)) ?>
+        </div>
+
+        <!-- SECTION: Contact & Account -->
+        <?= $sec_hdr('fa-address-book', 'Contact &amp; Account') ?>
+        <?= $section_field('Email', $blank($app['email'] ?? null)) ?>
+        <?= $section_field('Phone', $blank($app['phone'] ?? null)) ?>
+
+        <!-- SECTION: Academic Information -->
+        <?= $sec_hdr('fa-book-open', 'Academic Information') ?>
+        <?= $section_field('Applicant Type', $blank($app['applicant_type'] ?? null)) ?>
+        <?= $section_field('Student Type', $blank($app['student_type'] ?? null)) ?>
+        <?= $section_field('Course', htmlspecialchars($app['course'])) ?>
+        <?= $section_field('Year Level', htmlspecialchars($app['year_level'])) ?>
+        <?= $section_field('Previous School', $blank($app['prev_school'] ?? null)) ?>
+        <?= $section_field('Prev. School Address', $blank($app['prev_school_address'] ?? null)) ?>
+        <?= $section_field('Graduation Year', $blank($app['grad_year'] ?? null)) ?>
+        <?= $section_field('General Average', $blank($app['general_average'] ?? null)) ?>
+        <?= $section_field('Honors / Awards', $blank($app['honors'] ?? null)) ?>
+
+        <?php
+        $has_father = !empty($app['father_first_name']) || !empty($app['father_last_name']);
+        $has_mother = !empty($app['mother_first_name']) || !empty($app['mother_last_name']);
+        $has_guardian = !empty($app['guardian_name']);
+        $has_emergency = !empty($app['emergency_name']);
+
+        if ($has_father || $has_mother || $has_guardian):
+        ?>
+        <!-- SECTION: Family Information -->
+        <?= $sec_hdr('fa-people-roof', 'Family Information') ?>
+
+        <?php if ($has_father): ?>
+        <div style="grid-column:1/-1;background:#f8fafc;border-radius:8px;padding:12px 14px;margin-bottom:4px;">
+          <div style="font-size:.68rem;font-weight:700;color:#555;text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px;">Father</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;font-size:.82rem;">
+            <?= $section_field('Name', $blank(trim(
+                ($app['father_first_name'] ?? '') . ' ' .
+                ($app['father_middle_name'] ?? '') . ' ' .
+                ($app['father_last_name'] ?? '')))) ?>
+            <?= $section_field('Occupation', $blank($app['father_occupation'] ?? null)) ?>
+            <?= $section_field('Phone', $blank($app['father_phone'] ?? null)) ?>
+          </div>
+        </div>
+        <?php endif; ?>
+
+        <?php if ($has_mother): ?>
+        <div style="grid-column:1/-1;background:#f8fafc;border-radius:8px;padding:12px 14px;margin-bottom:4px;">
+          <div style="font-size:.68rem;font-weight:700;color:#555;text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px;">Mother</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;font-size:.82rem;">
+            <?= $section_field('Name', $blank(trim(
+                ($app['mother_first_name'] ?? '') . ' ' .
+                ($app['mother_middle_name'] ?? '') . ' ' .
+                ($app['mother_last_name'] ?? '')))) ?>
+            <?= $section_field('Occupation', $blank($app['mother_occupation'] ?? null)) ?>
+            <?= $section_field('Phone', $blank($app['mother_phone'] ?? null)) ?>
+          </div>
+        </div>
+        <?php endif; ?>
+
+        <?php if ($has_guardian): ?>
+        <div style="grid-column:1/-1;background:#f8fafc;border-radius:8px;padding:12px 14px;">
+          <div style="font-size:.68rem;font-weight:700;color:#555;text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px;">Guardian</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;font-size:.82rem;">
+            <?= $section_field('Name', $blank($app['guardian_name'] ?? null)) ?>
+            <?= $section_field('Relationship', $blank($app['guardian_relation'] ?? null)) ?>
+            <?= $section_field('Phone', $blank($app['guardian_phone'] ?? null)) ?>
+          </div>
+        </div>
+        <?php endif; ?>
+
+        <?php endif; // end family ?>
+
+        <?php if ($has_emergency): ?>
+        <!-- SECTION: Emergency Contact -->
+        <?= $sec_hdr('fa-phone-volume', 'Emergency Contact') ?>
+        <?= $section_field('Name', $blank($app['emergency_name'] ?? null)) ?>
+        <?= $section_field('Relationship', $blank($app['emergency_relation'] ?? null)) ?>
+        <?= $section_field('Phone', $blank($app['emergency_phone'] ?? null)) ?>
+        <?php endif; ?>
+
+      </div><!-- end application details grid -->
 
       <!-- Documents section -->
       <div style="border-top:1px solid #f0f2f5;padding-top:16px;">

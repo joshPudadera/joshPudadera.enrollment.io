@@ -18,26 +18,11 @@ header('Cache-Control: no-store');
 
 $items = [];
 
-// ── 1. Pending applications (need validation) ─────────────────
-$r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Pending'");
-$pending = $r ? (int)$r->fetch_assoc()['c'] : 0;
-if ($pending > 0) {
-    $items[] = [
-        'icon'  => 'fa-file-pen',
-        'color' => '#d97706',
-        'bg'    => '#fff7ed',
-        'title' => 'Pending Applications',
-        'desc'  => "$pending application" . ($pending !== 1 ? 's' : '') . " awaiting enrollment validation.",
-        'time'  => 'Now',
-        'url'   => 'enrollment_tab/validation.php',
-    ];
-}
-
-// ── 2. Unchecked / Flagged cross-enrollment ───────────────────
-$r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Approved' AND cross_status IN ('Unchecked','Flagged')");
+// ── 1. Pending applications (need cross-enrollment check) ─────
+$r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Processing' AND cross_status IN ('Unchecked','Flagged')");
 $cross_pending = $r ? (int)$r->fetch_assoc()['c'] : 0;
 if ($cross_pending > 0) {
-    $r2 = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Approved' AND cross_status='Flagged'");
+    $r2 = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Processing' AND cross_status='Flagged'");
     $flagged = $r2 ? (int)$r2->fetch_assoc()['c'] : 0;
     $desc = $flagged > 0
         ? "$flagged flagged + " . ($cross_pending - $flagged) . " unchecked in cross-enrollment."
@@ -53,8 +38,8 @@ if ($cross_pending > 0) {
     ];
 }
 
-// ── 3. Grade assignment pending ───────────────────────────────
-$r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Approved' AND cross_status NOT IN ('Unchecked','Flagged') AND grade_confirmed=0");
+// ── 2. Grade assignment pending ───────────────────────────────
+$r = $conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Processing' AND cross_status='Cleared' AND grade_confirmed=0");
 $grade_pend = $r ? (int)$r->fetch_assoc()['c'] : 0;
 if ($grade_pend > 0) {
     $items[] = [
@@ -68,11 +53,11 @@ if ($grade_pend > 0) {
     ];
 }
 
-// ── 4. ID generation pending ──────────────────────────────────
+// ── 3. ID generation pending ──────────────────────────────────
 $r = $conn->query(
     "SELECT COUNT(*) c FROM pre_registrations p
      LEFT JOIN enrollments e ON e.pre_reg_id = p.id
-     WHERE p.status='Approved' AND p.grade_confirmed=1 AND e.id IS NULL"
+     WHERE p.status='Processing' AND p.grade_confirmed=1 AND e.id IS NULL"
 );
 $id_pend = $r ? (int)$r->fetch_assoc()['c'] : 0;
 if ($id_pend > 0) {
@@ -87,7 +72,7 @@ if ($id_pend > 0) {
     ];
 }
 
-// ── 5. Section assignment pending ────────────────────────────
+// ── 4. Section assignment pending ────────────────────────────
 $r = $conn->query(
     "SELECT COUNT(*) c FROM enrollments WHERE section IS NULL OR section='' OR section='TBA'"
 );
@@ -104,7 +89,7 @@ if ($sec_pend > 0) {
     ];
 }
 
-// ── 6. Waiting list ───────────────────────────────────────────
+// ── 5. Waiting list ───────────────────────────────────────────
 $r = $conn->query("SELECT COUNT(*) c FROM waiting_list WHERE status='Waiting'");
 $wl = $r ? (int)$r->fetch_assoc()['c'] : 0;
 if ($wl > 0) {
@@ -116,6 +101,28 @@ if ($wl > 0) {
         'desc'  => "$wl student" . ($wl !== 1 ? 's' : '') . " in the waiting queue.",
         'time'  => 'Now',
         'url'   => 'enrollment_tab/waiting_list.php',
+    ];
+}
+
+// ── 6. Ready for final validation (has ID + section) ─────────
+$r = $conn->query(
+    "SELECT COUNT(*) c FROM pre_registrations p
+     JOIN enrollments e ON e.pre_reg_id = p.id
+     JOIN students s ON s.pre_reg_id = p.id
+     WHERE p.status = 'Processing'
+       AND e.id_number IS NOT NULL
+       AND s.section IS NOT NULL AND s.section != '' AND s.section != 'TBA'"
+);
+$val_ready = $r ? (int)$r->fetch_assoc()['c'] : 0;
+if ($val_ready > 0) {
+    $items[] = [
+        'icon'  => 'fa-clipboard-check',
+        'color' => '#dc2626',
+        'bg'    => '#fff0f0',
+        'title' => 'Validation Pending',
+        'desc'  => "$val_ready student" . ($val_ready !== 1 ? 's' : '') . " ready for final enrollment validation.",
+        'time'  => 'Now',
+        'url'   => 'enrollment_tab/validation.php',
     ];
 }
 

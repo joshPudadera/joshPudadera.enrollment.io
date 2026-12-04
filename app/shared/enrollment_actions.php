@@ -39,7 +39,7 @@ case 'pre_register': {
     $transfer_yr    = trim($_POST['transfer_year_level'] ?? '');
 
     // Validate applicant_type
-    $valid_types = ['Freshman', 'Senior High'];
+    $valid_types = ['College', 'Senior High'];
     if (!$applicant_type || !in_array($applicant_type, $valid_types))
         respond(false, 'Please select an applicant type.');
 
@@ -50,15 +50,15 @@ case 'pre_register': {
     if ($applicant_type === 'Transferee' && !$transfer_yr)
         respond(false, 'Please specify the year level you are transferring into.');
 
-    // For Freshman, lock year_level to 1st Year
-    if ($applicant_type === 'Freshman') $year_level = '1st Year';
+    // For College, lock year_level to 1st Year
+    if ($applicant_type === 'College') $year_level = '1st Year';
 
     // Ensure new columns exist (safe no-op)
-    @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS applicant_type ENUM('Freshman','Senior High') DEFAULT NULL");
+    @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS applicant_type ENUM('College','Senior High') DEFAULT NULL");
     @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS transfer_year_level VARCHAR(50) DEFAULT NULL");
 
     // Check for existing pending application
-    $chk = $conn->prepare('SELECT id FROM pre_registrations WHERE user_id=? AND status IN ("Pending","Approved") LIMIT 1');
+    $chk = $conn->prepare('SELECT id FROM pre_registrations WHERE user_id=? AND status IN ("Pending","Processing","Approved") LIMIT 1');
     $chk->bind_param('i', $user_id); $chk->execute();
     if ($chk->get_result()->num_rows > 0) respond(false, 'You already have a pending or approved application.');
     $chk->close();
@@ -192,23 +192,7 @@ case 'validate_application': {
     $remarks    = trim($_POST['remarks'] ?? '');
     if (!in_array($status, ['Approved','Rejected'])) respond(false, 'Invalid status.');
 
-    $stmt = $conn->prepare('UPDATE pre_registrations SET status=?, remarks=? WHERE id=?');
-    $stmt->bind_param('ssi', $status, $remarks, $pre_reg_id);
-    if (!$stmt->execute()) respond(false, $conn->error);
-    $stmt->close();
-
-    if ($status !== 'Approved') {
-        log_action($conn, 'application_rejected',
-            "Application rejected. Remarks: " . ($remarks ?: 'none'),
-            'pre_registration', $pre_reg_id,
-            trim(($conn->query("SELECT CONCAT(first_name,' ',last_name) n FROM pre_registrations WHERE id=$pre_reg_id")->fetch_assoc()['n'] ?? ''))
-        );
-        respond(true, 'Application Rejected.');
-    }
-
-    require_once __DIR__ . '/mailer.php';
-
-    // Fetch applicant
+    // Fetch applicant first (needed for both rejection log and approval flow)
     $pr = $conn->prepare('SELECT * FROM pre_registrations WHERE id=? LIMIT 1');
     $pr->bind_param('i', $pre_reg_id); $pr->execute();
     $applicant = $pr->get_result()->fetch_assoc(); $pr->close();
@@ -219,109 +203,56 @@ case 'validate_application': {
     $email  = $applicant['email'];
     $course = $applicant['course'];
 
-    // ── Build structured username: fLast#YY0000001 ──────────────
-    // Format: first initial + last name (no spaces) + # + 2-digit year + 7-digit sequence
-    // Example: John Green → jGreen#260000001
-    $year2      = date('y'); // e.g. "26"
-    $seq        = str_pad($pre_reg_id, 7, '0', STR_PAD_LEFT); // use pre_reg_id as sequence
-    $base_user  = strtolower(substr($first, 0, 1)) . preg_replace('/[^A-Za-z]/', '', $last);
-    $username   = $base_user . '#' . $year2 . $seq;
+    if ($status === 'Rejected') {
+        $stmt = $conn->prepare('UPDATE pre_registrations SET status=?, remarks=? WHERE id=?');
+        $stmt->bind_param('ssi', $status, $remarks, $pre_reg_id);
+        $stmt->execute(); $stmt->close();
+        log_action($conn, 'application_rejected',
+            "Application rejected. Remarks: " . ($remarks ?: 'none'),
+            'pre_registration', $pre_reg_id, "$first $last"
+        );
+        respond(true, 'Application Rejected.');
+    }
 
-    // ── Build temporary password: #XX8080 (last 2 chars of last name uppercase) ──
-    $last_clean  = preg_replace('/[^A-Za-z]/', '', $last);
-    $last2       = strtoupper(substr($last_clean, -2, 2));
-    $temp_pass   = '#' . $last2 . '8080';
-    $hash        = password_hash($temp_pass, PASSWORD_DEFAULT);
+    // ── APPROVED path ─────────────────────────────────────────
+    // Account was already created at submission time (submit.php).
+    // Set status=Approved so the student proceeds to Grade Assignment next.
 
-    $new_uid = 0;
+    // Ensure ENUM includes all statuses
+    @$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'");
 
-    // Check existing linked user — reject if admin
+    $approved_status = 'Approved';
+    $upd = $conn->prepare('UPDATE pre_registrations SET status=?, remarks=?, validated_by=? WHERE id=?');
+    if (!$upd) {
+        @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS validated_by INT UNSIGNED NULL DEFAULT NULL");
+        $upd = $conn->prepare('UPDATE pre_registrations SET status=?, remarks=?, validated_by=? WHERE id=?');
+    }
+    $upd->bind_param('ssii', $approved_status, $remarks, $user_id, $pre_reg_id);
+    if (!$upd->execute()) respond(false, $conn->error);
+    $upd->close();
+
+    // Update enrollments row (record who validated and when)
+    $enr_upd = $conn->prepare('UPDATE enrollments SET validated_by=?, validated_at=NOW() WHERE pre_reg_id=?');
+    $enr_upd->bind_param('ii', $user_id, $pre_reg_id);
+    $enr_upd->execute(); $enr_upd->close();
+
+    // ── Retrieve existing credentials from users table ────────
     $linked_uid = (int)($applicant['user_id'] ?? 0);
+    $username   = '';
     if ($linked_uid > 0) {
-        $rc = $conn->prepare('SELECT role FROM users WHERE id=? LIMIT 1');
-        $rc->bind_param('i', $linked_uid); $rc->execute();
-        $rr = $rc->get_result()->fetch_assoc(); $rc->close();
-        if ($rr && $rr['role'] === 'admin') {
-            $conn->query("UPDATE pre_registrations SET user_id=NULL WHERE id=$pre_reg_id");
-            $linked_uid = 0;
-        } else {
-            $new_uid = $linked_uid;
-        }
+        $uc = $conn->prepare('SELECT username FROM users WHERE id=? LIMIT 1');
+        $uc->bind_param('i', $linked_uid); $uc->execute();
+        $ur = $uc->get_result()->fetch_assoc(); $uc->close();
+        $username = $ur['username'] ?? '';
     }
+    // Rebuild temp password (deterministic — same formula as submit.php)
+    $last_clean = preg_replace('/[^A-Za-z]/', '', $last);
+    $last2      = strtoupper(substr($last_clean, -2, 2));
+    $temp_pass  = '#' . $last2 . '8080';
 
-    if (!$new_uid) {
-        // ── Resolve student account by email ─────────────────────────
-        // Safety: only reuse an existing student account if it is NOT
-        // already the owner of a *different* approved/enrolled application.
-        // This prevents one portal account from accidentally being linked
-        // to multiple applicants when two people share the same email.
-        $ec = $conn->prepare('SELECT id, role, username FROM users WHERE email=? LIMIT 1');
-        $ec->bind_param('s', $email); $ec->execute();
-        $eu = $ec->get_result()->fetch_assoc(); $ec->close();
+    require_once __DIR__ . '/mailer.php';
 
-        if ($eu && $eu['role'] === 'student') {
-            $existing_uid = (int)$eu['id'];
-
-            // Check: does this user already own a DIFFERENT pre-registration?
-            $conflict = $conn->prepare(
-                'SELECT id FROM pre_registrations
-                 WHERE user_id=? AND id != ? AND status IN ("Approved","Enrolled")
-                 LIMIT 1'
-            );
-            $conflict->bind_param('ii', $existing_uid, $pre_reg_id);
-            $conflict->execute();
-            $conflict_row = $conflict->get_result()->fetch_assoc();
-            $conflict->close();
-
-            if ($conflict_row) {
-                // Another approved application is already linked to that account.
-                // Create a brand-new account with a suffixed email to avoid collision.
-                $alt_email = 'stu' . $pre_reg_id . '.' . $email;
-                $ins = $conn->prepare("INSERT INTO users (username,email,first_name,last_name,password_hash,role,must_change_password) VALUES (?,?,?,?,?,'student',1)");
-                $ins->bind_param('sssss', $username, $alt_email, $first, $last, $hash);
-                $new_uid = $ins->execute() ? (int)$conn->insert_id : 0;
-                $ins->close();
-            } else {
-                // Safe to reuse — this student account has no conflicting approved applications
-                $new_uid  = $existing_uid;
-                $username = $eu['username'];
-                // Try to upgrade to clean username if current one is a numbered fallback
-                if ($username !== $base && preg_match('/\d+$/', $username)) {
-                    $ucheck = $conn->prepare('SELECT id FROM users WHERE username=? AND id != ? LIMIT 1');
-                    $ucheck->bind_param('si', $base, $new_uid); $ucheck->execute();
-                    if ($ucheck->get_result()->num_rows === 0) $username = $base;
-                    $ucheck->close();
-                }
-                // Sync name and username with the approved application
-                $upd_user = $conn->prepare('UPDATE users SET first_name=?, last_name=?, username=?, must_change_password=1 WHERE id=?');
-                $upd_user->bind_param('sssi', $first, $last, $username, $new_uid);
-                $upd_user->execute(); $upd_user->close();
-            }
-
-        } elseif ($eu && $eu['role'] === 'admin') {
-            // Admin email conflict — prefix to avoid collision
-            $alt_email = 'stu' . $pre_reg_id . '.' . $email;
-            $ins = $conn->prepare("INSERT INTO users (username,email,first_name,last_name,password_hash,role,must_change_password) VALUES (?,?,?,?,?,'student',1)");
-            $ins->bind_param('sssss', $username, $alt_email, $first, $last, $hash);
-            $new_uid = $ins->execute() ? (int)$conn->insert_id : 0;
-            $ins->close();
-        } else {
-            // No existing user — create fresh
-            $ins = $conn->prepare("INSERT INTO users (username,email,first_name,last_name,password_hash,role,must_change_password) VALUES (?,?,?,?,?,'student',1)");
-            $ins->bind_param('sssss', $username, $email, $first, $last, $hash);
-            $new_uid = $ins->execute() ? (int)$conn->insert_id : 0;
-            $ins->close();
-        }
-
-        if ($new_uid) {
-            $ul = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
-            $ul->bind_param('ii', $new_uid, $pre_reg_id); $ul->execute(); $ul->close();
-        }
-    }
-
-    if (!$new_uid) respond(false, 'Failed to create student account. Error: ' . $conn->error);
-
-    // ── Resolve APP_URL for signin link in email ──────────────
+    // ── Resolve APP_URL ───────────────────────────────────────
     $_app_url = '';
     $_env_file = __DIR__ . '/../.env';
     if (file_exists($_env_file)) {
@@ -340,111 +271,45 @@ case 'validate_application': {
         $_app_url = "$proto://$host$app_root";
     }
 
-    // ── Send credentials email ────────────────────────────────
-    $sc   = preg_replace('/Bachelor of Science in /i', 'BS ', $course);
+    $sc = preg_replace('/Bachelor of Science in /i', 'BS ', $course);
+    $cred_block = $username
+        ? "<p style='color:#333;font-size:14px;line-height:1.7;'>
+             <strong>Username:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>$username</code><br>
+             <strong>Temporary Password:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>$temp_pass</code>
+           </p>
+           <p style='color:#333;font-size:14px;line-height:1.7;'>If you have already changed your password, use that to log in.</p>"
+        : '';
+
     $body = email_template(
-        'Your BCP Student Account is Ready!',
+        'Your Application Has Been Validated!',
         "<p style='color:#333;font-size:14px;line-height:1.7;'>Dear <strong>$first $last</strong>,</p>
          <p style='color:#333;font-size:14px;line-height:1.7;'>
-           Your application for <strong>$sc</strong> has been
-           <strong style='color:#16a34a;'>approved</strong>. Your student account has been created.
+           Great news! Your enrollment application for <strong>$sc</strong> has been
+           <strong style='color:#16a34a;'>validated and approved</strong> by the registrar.
          </p>
          <p style='color:#333;font-size:14px;line-height:1.7;'>
-           <strong>Username:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>$username</code><br>
-           <strong>Temporary Password:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>$temp_pass</code>
+           Your application is now being processed for grade assignment and section placement.
+           Your official Student ID will be issued once the process is complete.
          </p>
-         <p style='color:#333;font-size:14px;line-height:1.7;'>
-           You will be asked to change your password when you first log in.<br>
-           Keep this information private and do not share it with anyone.
-         </p>",
-        rtrim($_app_url ?? '', '/') . '/auth/signin.php', 'Sign In to Student Portal →'
+         $cred_block",
+        rtrim($_app_url, '/') . '/student_dashboard/enrollment.php', 'View My Enrollment →'
     );
 
     $email_sent  = false;
     $email_error = '';
     try {
-        send_email($email, 'Your BCP Student Portal Account is Ready', $body);
+        send_email($email, 'Your BCP Application Has Been Validated', $body);
         $email_sent = true;
     } catch (Throwable $e) {
         $email_error = $e->getMessage();
-        error_log('[BCP Mailer] Failed to send approval email to ' . $email . ': ' . $email_error);
+        error_log('[BCP Mailer] Failed to send validation email to ' . $email . ': ' . $email_error);
     }
 
-    // ── Insert into students table (source of truth for the All Students page) ──
-    // Only insert if not already present for this pre_registration.
-    $dup_chk = $conn->prepare("SELECT id FROM students WHERE pre_reg_id = ? LIMIT 1");
-    $dup_chk->bind_param('i', $pre_reg_id);
-    $dup_chk->execute();
-    $already_in_students = $dup_chk->get_result()->num_rows > 0;
-    $dup_chk->close();
-
-    if (!$already_in_students) {
-        // Pull the fields we have from pre_registrations;
-        // section defaults to 'TBA' until section assignment runs.
-        $phone    = $applicant['phone']      ?? '';
-        $birthday = $applicant['birthday']   ?? '2000-01-01';
-        $yr_lvl   = $applicant['year_level'] ?? '';
-
-        $s_ins = $conn->prepare(
-            "INSERT INTO students
-                (pre_reg_id, first_name, last_name, birthday, course, year_level, section, phone, status)
-             VALUES (?, ?, ?, ?, ?, ?, 'TBA', ?, 'Active')"
-        );
-        $s_ins->bind_param('issssss',
-            $pre_reg_id, $first, $last, $birthday, $course, $yr_lvl, $phone
-        );
-        $s_ins->execute();
-        $s_ins->close();
-    }
-
-    // ── Auto-clear cross_status if no name conflicts exist ───────
-    // When a student is approved, check if their name matches any
-    // other approved/enrolled student or existing student record.
-    // If no match → auto-set cross_status='Cleared' so they skip
-    // the manual cross-enrollment review and go straight to Grade Assignment.
-    @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS cross_status ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'");
-
-    $fn_esc = $conn->real_escape_string(trim($first));
-    $ln_esc = $conn->real_escape_string(trim($last));
-
-    $has_match = false;
-
-    // Check other pre_registrations
-    $mc1 = $conn->query(
-        "SELECT id FROM pre_registrations
-         WHERE id != $pre_reg_id
-           AND status IN ('Approved','Enrolled')
-           AND LOWER(TRIM(first_name)) = LOWER('$fn_esc')
-           AND LOWER(TRIM(last_name))  = LOWER('$ln_esc')
-         LIMIT 1"
-    );
-    if ($mc1 && $mc1->num_rows > 0) $has_match = true;
-
-    // Check students table
-    if (!$has_match) {
-        $mc2 = $conn->query(
-            "SELECT id FROM students
-             WHERE LOWER(TRIM(first_name)) = LOWER('$fn_esc')
-               AND LOWER(TRIM(last_name))  = LOWER('$ln_esc')
-               AND pre_reg_id != $pre_reg_id
-             LIMIT 1"
-        );
-        if ($mc2 && $mc2->num_rows > 0) $has_match = true;
-    }
-
-    if (!$has_match) {
-        $cleared = 'Cleared';
-        $acs = $conn->prepare('UPDATE pre_registrations SET cross_status=? WHERE id=?');
-        $acs->bind_param('si', $cleared, $pre_reg_id);
-        $acs->execute();
-        $acs->close();
-    }
-
-    log_action($conn, 'application_approved',
-        "Student account created. Username: $username. Email sent: " . ($email_sent ? 'yes' : 'no') . ". Course: $sc.",
+    log_action($conn, 'application_validated',
+        "Application validated — status set to Approved. Email sent: " . ($email_sent ? 'yes' : 'no'),
         'pre_registration', $pre_reg_id, "$first $last"
     );
-    respond(true, 'Application Approved.', [
+    respond(true, 'Application Validated.', [
         'username'     => $username,
         'temp_pass'    => $temp_pass,
         'student_name' => "$first $last",
@@ -452,12 +317,93 @@ case 'validate_application': {
         'email_to'     => $email,
         'email_error'  => $email_error,
     ]);
+
+    // ── Fetch ID and section for the enrollment-complete email ─
+    $enr_info = $conn->query("SELECT id_number, section, year_level FROM enrollments WHERE pre_reg_id=$pre_reg_id LIMIT 1");
+    $enr_row  = $enr_info ? $enr_info->fetch_assoc() : [];
+    $id_number  = $enr_row['id_number']  ?? '—';
+    $section    = $enr_row['section']    ?? '—';
+    $year_level = $enr_row['year_level'] ?? $applicant['year_level'] ?? '—';
+
+    require_once __DIR__ . '/mailer.php';
+
+    // ── Resolve APP_URL ───────────────────────────────────────
+    $_app_url = '';
+    $_env_file = __DIR__ . '/../.env';
+    if (file_exists($_env_file)) {
+        foreach (file($_env_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $_ln) {
+            $_ln = trim($_ln);
+            if ($_ln === '' || $_ln[0] === '#') continue;
+            if (str_starts_with($_ln, 'APP_URL=')) { $_app_url = trim(substr($_ln, 8)); break; }
+        }
+    }
+    if (!$_app_url) {
+        $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        if (!empty($_SERVER['HTTP_X_FORWARDED_PROTO'])) $proto = strtolower(trim(explode(',', $_SERVER['HTTP_X_FORWARDED_PROTO'])[0]));
+        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+        $app_root = dirname(dirname($_SERVER['SCRIPT_NAME'] ?? '/shared/enrollment_actions.php'));
+        $app_root = ($app_root === '/' || $app_root === '\\') ? '' : $app_root;
+        $_app_url = "$proto://$host$app_root";
+    }
+
+    $sc   = preg_replace('/Bachelor of Science in /i', 'BS ', $course);
+    $cred_block = $username
+        ? "<p style='color:#333;font-size:14px;line-height:1.7;'>
+             <strong>Username:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>$username</code><br>
+             <strong>Temporary Password:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>$temp_pass</code>
+           </p>
+           <p style='color:#333;font-size:14px;line-height:1.7;'>If you have already changed your password, use that password to log in.</p>"
+        : '';
+
+    $body = email_template(
+        'You Are Now Enrolled at BCP!',
+        "<p style='color:#333;font-size:14px;line-height:1.7;'>Dear <strong>$first $last</strong>,</p>
+         <p style='color:#333;font-size:14px;line-height:1.7;'>
+           Congratulations! Your enrollment for <strong>$sc</strong> has been
+           <strong style='color:#16a34a;'>fully approved</strong>.
+         </p>
+         <table style='font-size:14px;border-collapse:collapse;margin:16px 0;'>
+           <tr><td style='padding:4px 12px 4px 0;color:#888;'>Student ID:</td><td><strong>$id_number</strong></td></tr>
+           <tr><td style='padding:4px 12px 4px 0;color:#888;'>Year Level:</td><td>$year_level</td></tr>
+           <tr><td style='padding:4px 12px 4px 0;color:#888;'>Section:</td><td>$section</td></tr>
+         </table>
+         $cred_block",
+        rtrim($_app_url, '/') . '/auth/signin.php', 'Sign In to Student Portal →'
+    );
+
+    $email_sent  = false;
+    $email_error = '';
+    try {
+        send_email($email, 'Your BCP Enrollment is Complete', $body);
+        $email_sent = true;
+    } catch (Throwable $e) {
+        $email_error = $e->getMessage();
+        error_log('[BCP Mailer] Failed to send enrollment email to ' . $email . ': ' . $email_error);
+    }
+
+    log_action($conn, 'application_approved',
+        "Enrollment validated. Student ID: $id_number. Section: $section. Email sent: " . ($email_sent ? 'yes' : 'no'),
+        'pre_registration', $pre_reg_id, "$first $last"
+    );
+    respond(true, 'Application Approved.', [
+        'username'     => $username,
+        'temp_pass'    => $temp_pass,
+        'student_name' => "$first $last",
+        'id_number'    => $id_number,
+        'section'      => $section,
+        'year_level'   => $year_level,
+        'email_sent'   => $email_sent,
+        'email_to'     => $email,
+        'email_error'  => $email_error,
+    ]);
 }
+
 case 'generate_id': {
     if (!$is_admin) respond(false, 'Unauthorized.');
     $pre_reg_id = (int)($_POST['pre_reg_id'] ?? 0);
     $course     = trim($_POST['course']      ?? '');
     $year_level = trim($_POST['year_level']  ?? '');
+    $reuse_id   = trim($_POST['reuse_id']    ?? ''); // non-empty = reuse existing ID
 
     if (!$pre_reg_id) respond(false, 'pre_reg_id is required.');
 
@@ -468,23 +414,33 @@ case 'generate_id': {
     if ($chk->get_result()->num_rows > 0) respond(false, 'Already enrolled.');
     $chk->close();
 
-    // 2. Fetch pre_reg — must be Approved + grade confirmed
+    // 2. Fetch pre_reg — must be Approved
     $pr = $conn->prepare('SELECT * FROM pre_registrations WHERE id=? LIMIT 1');
     $pr->bind_param('i', $pre_reg_id); $pr->execute();
     $pre_reg = $pr->get_result()->fetch_assoc(); $pr->close();
     if (!$pre_reg) respond(false, 'Application not found.');
-    if ($pre_reg['status'] !== 'Approved') respond(false, 'Student application is not approved.');
-    if (!(int)($pre_reg['grade_confirmed'] ?? 0)) respond(false, 'Grade level must be confirmed before generating an ID.');
-    // Section is NOT required here — section assignment happens after ID generation.
+    if (!in_array($pre_reg['status'] ?? '', ['Approved'])) respond(false, 'Application must be validated (Approved status) before generating an ID.');
 
     // Resolve final year level and course
     $final_year   = $pre_reg['confirmed_year_level'] ?: ($year_level ?: $pre_reg['year_level']);
     $final_course = $course ?: $pre_reg['course'];
 
-    // ── Build ID: BCP-YY-XXXXX ───────────────────────────────
-    $year   = date('y');
-    $count  = $conn->query("SELECT COUNT(*)+1 AS n FROM enrollments")->fetch_assoc()['n'];
-    $id_num = 'BCP-' . $year . '-' . str_pad($count, 5, '0', STR_PAD_LEFT);
+    // ── Determine ID number to use ───────────────────────────
+    if ($reuse_id) {
+        // Admin chose to reuse a previous ID (returnee path)
+        // Validate the ID actually exists in enrollments
+        $esc_reuse = $conn->real_escape_string($reuse_id);
+        $id_check = $conn->query("SELECT id_number FROM enrollments WHERE id_number='$esc_reuse' LIMIT 1");
+        if (!$id_check || $id_check->num_rows === 0) {
+            respond(false, 'The specified old ID number was not found: ' . $reuse_id);
+        }
+        $id_num = $reuse_id;
+    } else {
+        // Generate a fresh ID: BCP-YY-XXXXX
+        $year   = date('y');
+        $count  = $conn->query("SELECT COUNT(*)+1 AS n FROM enrollments")->fetch_assoc()['n'];
+        $id_num = 'BCP-' . $year . '-' . str_pad($count, 5, '0', STR_PAD_LEFT);
+    }
 
     // Section starts as TBA — filled in by Section Assignment (Step 7)
     $tba = 'TBA';
@@ -508,6 +464,32 @@ case 'generate_id': {
         $sync->bind_param('si', $final_year, $pre_reg_id);
         $sync->execute();
         $sync->close();
+
+        // ── Ensure students row exists (created here if not from validation) ─
+        $dup_chk = $conn->prepare("SELECT id FROM students WHERE pre_reg_id=? LIMIT 1");
+        $dup_chk->bind_param('i', $pre_reg_id); $dup_chk->execute();
+        if ($dup_chk->get_result()->num_rows === 0) {
+            $dup_chk->close();
+            $phone_s   = $pre_reg['phone']    ?? '';
+            $birthday_s = $pre_reg['birthday'] ?? '2000-01-01';
+            $s_ins = $conn->prepare(
+                "INSERT INTO students (pre_reg_id, first_name, last_name, birthday, course, year_level, section, phone, status)
+                 VALUES (?, ?, ?, ?, ?, ?, 'TBA', ?, 'Active')"
+            );
+            $s_ins->bind_param('issssss',
+                $pre_reg_id,
+                $pre_reg['first_name'], $pre_reg['last_name'],
+                $birthday_s, $final_course, $final_year, $phone_s
+            );
+            $s_ins->execute();
+            $s_ins->close();
+        } else {
+            $dup_chk->close();
+            $sync2 = $conn->prepare('UPDATE students SET year_level=? WHERE pre_reg_id=?');
+            $sync2->bind_param('si', $final_year, $pre_reg_id);
+            $sync2->execute();
+            $sync2->close();
+        }
 
         // ── Auto-send to external system ──────────────────────────────
         // Fires at ID generation time — section may still be TBA but the
@@ -619,7 +601,8 @@ case 'assign_grade': {
 
     // ── Gate: student must be Cleared in cross-enrollment ──────
     @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS cross_status ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'");
-    $gate = $conn->prepare('SELECT cross_status FROM pre_registrations WHERE id=? LIMIT 1');
+    @$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'");
+    $gate = $conn->prepare('SELECT cross_status, status FROM pre_registrations WHERE id=? LIMIT 1');
     $gate->bind_param('i', $pre_reg_id);
     $gate->execute();
     $gate_row = $gate->get_result()->fetch_assoc();
@@ -627,6 +610,9 @@ case 'assign_grade': {
     if (!$gate_row) respond(false, 'Application not found.');
     if ($gate_row['cross_status'] !== 'Cleared') {
         respond(false, 'Student must be cleared in Cross Enrollment before grade assignment. Current status: ' . $gate_row['cross_status']);
+    }
+    if (!in_array($gate_row['status'] ?? '', ['Enrolled'])) {
+        respond(false, 'Student must have an ID generated before grade assignment.');
     }
 
     // Ensure columns exist (idempotent)
@@ -647,14 +633,46 @@ case 'assign_grade': {
     $sync->execute();
     $sync->close();
 
-    // Update waiting list if already in queue
-    $new_reason = 'Awaiting section assignment';
-    $upd_wl = $conn->prepare(
-        "UPDATE waiting_list SET year_level=?, reason=? WHERE pre_reg_id=? AND status='Waiting'"
+    // ── Add to waiting list (or update if already there) ─────
+    // Fetch course for the waiting_list row
+    @$conn->query("CREATE TABLE IF NOT EXISTS waiting_list (
+        id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        pre_reg_id     INT UNSIGNED NOT NULL,
+        course         VARCHAR(200) DEFAULT NULL,
+        year_level     VARCHAR(50)  DEFAULT NULL,
+        reason         VARCHAR(255) DEFAULT NULL,
+        queue_position INT UNSIGNED DEFAULT NULL,
+        status         ENUM('Waiting','Assigned','Resolved') NOT NULL DEFAULT 'Waiting',
+        queued_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_pre_reg (pre_reg_id)
+    )");
+
+    $pr_row = $conn->query("SELECT course FROM pre_registrations WHERE id=$pre_reg_id LIMIT 1")->fetch_assoc();
+    $pr_course = $pr_row['course'] ?? '';
+    $wl_reason = 'Awaiting section assignment';
+
+    // Count current waiting students for this course+year to set queue position
+    $wl_pos_res = $conn->query(
+        "SELECT COUNT(*)+1 AS pos FROM waiting_list
+         WHERE status='Waiting'
+           AND course='" . $conn->real_escape_string($pr_course) . "'
+           AND year_level='" . $conn->real_escape_string($year_level) . "'"
     );
-    $upd_wl->bind_param('ssi', $year_level, $new_reason, $pre_reg_id);
-    $upd_wl->execute();
-    $upd_wl->close();
+    $wl_pos = $wl_pos_res ? (int)$wl_pos_res->fetch_assoc()['pos'] : 1;
+
+    // Upsert — if already in waiting list (e.g. re-confirmed), just update it
+    $wl_ins = $conn->prepare(
+        "INSERT INTO waiting_list (pre_reg_id, course, year_level, reason, queue_position, status)
+         VALUES (?, ?, ?, ?, ?, 'Waiting')
+         ON DUPLICATE KEY UPDATE
+           course=VALUES(course),
+           year_level=VALUES(year_level),
+           reason=VALUES(reason),
+           status='Waiting'"
+    );
+    $wl_ins->bind_param('isssi', $pre_reg_id, $pr_course, $year_level, $wl_reason, $wl_pos);
+    $wl_ins->execute();
+    $wl_ins->close();
 
     log_action($conn, 'grade_confirmed',
         "Year level confirmed as: $year_level.",

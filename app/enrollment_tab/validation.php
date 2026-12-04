@@ -6,9 +6,9 @@ if (empty($_SESSION['user_id']))   { header('Location: ../auth/signin.php'); exi
 if (!is_admin_or_staff()) { header('Location: ../auth/signin.php'); exit; }
 $sess_initial = strtoupper(substr($_SESSION['first_name'] ?? 'U', 0, 1));
 
-$filter  = $_GET['status'] ?? 'Pending';
-$allowed = ['Pending','Approved','Rejected','Enrolled'];
-$filter  = in_array($filter, $allowed) ? $filter : 'Pending';
+$filter  = $_GET['status'] ?? 'Processing';
+$allowed = ['Processing','Approved','Rejected','Enrolled'];
+$filter  = in_array($filter, $allowed) ? $filter : 'Processing';
 
 $search      = trim($_GET['q']       ?? '');
 $filter_type = trim($_GET['type']    ?? '');   // applicant_type filter
@@ -25,7 +25,8 @@ if ($search !== '') {
 }
 if ($filter_type) {
     $esc = $conn->real_escape_string($filter_type);
-    $where_parts[] = "p.applicant_type = '$esc'";
+    // filter_type can match either applicant_type or student_type
+    $where_parts[] = "(p.applicant_type = '$esc' OR p.student_type = '$esc')";
 }
 if ($filter_course) {
     $esc = $conn->real_escape_string($filter_course);
@@ -45,20 +46,27 @@ $apps = [];
 $res = $conn->query(
     "SELECT p.*,
             COUNT(d.id) AS doc_count,
-            -- Approved count (any submission approved = doc is done)
             SUM(CASE WHEN d.document_type='BirthCertificate' AND d.status='Approved' THEN 1 ELSE 0 END) AS bc_approved,
             SUM(CASE WHEN d.document_type='ReportCard'       AND d.status='Approved' THEN 1 ELSE 0 END) AS rc_approved,
             SUM(CASE WHEN d.document_type='GoodMoral'        AND d.status='Approved' THEN 1 ELSE 0 END) AS gm_approved,
-            -- Total submissions per type (attempts)
+            SUM(CASE WHEN d.document_type='Form137'          AND d.status='Approved' THEN 1 ELSE 0 END) AS f137_approved,
+            SUM(CASE WHEN d.document_type='TranscriptOfRecords' AND d.status='Approved' THEN 1 ELSE 0 END) AS tor_approved,
+            SUM(CASE WHEN d.document_type='NCEResult'        AND d.status='Approved' THEN 1 ELSE 0 END) AS nce_approved,
+            SUM(CASE WHEN d.document_type='HonorableDismissal' AND d.status='Approved' THEN 1 ELSE 0 END) AS hd_approved,
             SUM(CASE WHEN d.document_type='BirthCertificate' THEN 1 ELSE 0 END) AS bc_count,
             SUM(CASE WHEN d.document_type='ReportCard'       THEN 1 ELSE 0 END) AS rc_count,
             SUM(CASE WHEN d.document_type='GoodMoral'        THEN 1 ELSE 0 END) AS gm_count,
-            -- Rejected count (latest submission rejected, none approved)
             SUM(CASE WHEN d.document_type='BirthCertificate' AND d.status='Rejected' THEN 1 ELSE 0 END) AS bc_rejected,
             SUM(CASE WHEN d.document_type='ReportCard'       AND d.status='Rejected' THEN 1 ELSE 0 END) AS rc_rejected,
-            SUM(CASE WHEN d.document_type='GoodMoral'        AND d.status='Rejected' THEN 1 ELSE 0 END) AS gm_rejected
+            SUM(CASE WHEN d.document_type='GoodMoral'        AND d.status='Rejected' THEN 1 ELSE 0 END) AS gm_rejected,
+            e.id_number, e.section,
+            COALESCE(e.year_level, p.year_level) AS final_year_level,
+            p.confirmed_year_level,
+            s.section AS student_section
      FROM pre_registrations p
      LEFT JOIN enrollment_documents d ON d.pre_reg_id = p.id
+     LEFT JOIN enrollments e ON e.pre_reg_id = p.id
+     LEFT JOIN students s ON s.pre_reg_id = p.id
      $where_sql
      GROUP BY p.id ORDER BY p.submitted_at ASC
      LIMIT $rows_per_page OFFSET $offset"
@@ -98,7 +106,7 @@ $conn->close();
 
     <!-- Pipeline step indicator -->
     <div style="padding:0 24px;margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;">
-      <?php foreach (['Pending','Approved','Rejected','Enrolled'] as $s): ?>
+      <?php foreach (['Processing','Approved','Rejected','Enrolled'] as $s): ?>
       <a href="?status=<?= $s ?>&q=<?= urlencode($search) ?>&type=<?= urlencode($filter_type) ?>&course=<?= urlencode($filter_course) ?>" class="pg-btn<?= $filter===$s?' active':'' ?>"><?= $s ?></a>
       <?php endforeach; ?>
     </div>
@@ -112,9 +120,16 @@ $conn->close();
       </div>
       <select name="type" style="height:36px;border:1px solid #ddd;border-radius:8px;padding:0 10px;font-size:.82rem;background:#fff;">
         <option value="">All Types</option>
-        <?php foreach (['Freshman','Senior High'] as $t): ?>
-        <option value="<?= $t ?>" <?= $filter_type===$t?'selected':'' ?>><?= $t ?></option>
-        <?php endforeach; ?>
+        <optgroup label="Applicant Category">
+          <?php foreach (['College','Senior High'] as $t): ?>
+          <option value="<?= $t ?>" <?= $filter_type===$t?'selected':'' ?>><?= $t ?></option>
+          <?php endforeach; ?>
+        </optgroup>
+        <optgroup label="Student Category">
+          <?php foreach (['New Regular','Transferee','Returnee'] as $t): ?>
+          <option value="<?= $t ?>" <?= $filter_type===$t?'selected':'' ?>><?= $t ?></option>
+          <?php endforeach; ?>
+        </optgroup>
       </select>
       <select name="course" style="height:36px;border:1px solid #ddd;border-radius:8px;padding:0 10px;font-size:.82rem;background:#fff;max-width:180px;">
         <option value="">All Courses</option>
@@ -141,30 +156,67 @@ $conn->close();
       </div>
       <table class="crud-table">
         <thead>
-          <tr><th>Name</th><th>Course</th><th>Year</th><th>Type</th><th style="min-width:170px;">Documents</th><th>Submitted</th><th>Actions</th></tr>
+          <tr><th>Name</th><th>Course</th><th>Year Level</th><th>Section</th><th>Student ID</th><th>Type</th><th style="min-width:140px;">Documents</th><th>Submitted</th><th>Actions</th></tr>
         </thead>
         <tbody>
           <?php if ($apps): foreach ($apps as $app):
-            $atype   = $app['applicant_type'] ?? null;
-            $xfer_yr = $app['transfer_year_level'] ?? null;
+            $atype      = $app['applicant_type'] ?? null;
+            $xfer_yr    = $app['transfer_year_level'] ?? null;
+            $stype      = $app['student_type'] ?? null;
+            $id_number  = $app['id_number'] ?? null;
+            $section    = $app['section'] ?? $app['student_section'] ?? null;
+            $year_disp  = $app['confirmed_year_level'] ?: $app['final_year_level'] ?? $app['year_level'];
+
             $type_colors = [
-                'Freshman'    => ['#dcfce7','#16a34a'],
+                'College'     => ['#dcfce7','#16a34a'],
                 'Senior High' => ['#eff6ff','#2563eb'],
             ];
             [$tbg,$tclr] = $type_colors[$atype] ?? ['#f3f4f6','#6b7280'];
+
+            $stype_colors = [
+                'New Regular' => ['#dcfce7','#16a34a'],
+                'Transferee'  => ['#fff7ed','#d97706'],
+                'Returnee'    => ['#faf5ff','#7c3aed'],
+            ];
+            [$sbg,$sclr] = $stype_colors[$stype] ?? ['#f3f4f6','#6b7280'];
           ?>
           <tr>
-            <td><?= htmlspecialchars($app['first_name'].' '.$app['last_name']) ?></td>
-            <td style="font-size:.75rem;"><?= htmlspecialchars($app['course']) ?></td>
-            <td><?= htmlspecialchars($xfer_yr ?: $app['year_level']) ?></td>
+            <td>
+              <strong><?= htmlspecialchars($app['first_name'].' '.$app['last_name']) ?></strong>
+              <div style="font-size:.7rem;color:#aaa;"><?= htmlspecialchars($app['email'] ?? '') ?></div>
+            </td>
+            <td style="font-size:.75rem;"><?= htmlspecialchars(preg_replace('/Bachelor of Science in /i','BS ',$app['course'])) ?></td>
+            <td><?= htmlspecialchars($year_disp) ?></td>
+            <td>
+              <?php if ($section && $section !== 'TBA'): ?>
+              <code style="font-size:.75rem;background:#eff6ff;color:#2563eb;padding:2px 7px;border-radius:4px;">
+                <?= htmlspecialchars($section) ?>
+              </code>
+              <?php else: ?>
+              <span style="color:#f59e0b;font-size:.72rem;font-weight:600;">TBA</span>
+              <?php endif; ?>
+            </td>
+            <td>
+              <?php if ($id_number): ?>
+              <code style="font-size:.75rem;background:#eff6ff;color:#1a3a8c;padding:2px 7px;border-radius:4px;">
+                <?= htmlspecialchars($id_number) ?>
+              </code>
+              <?php else: ?>
+              <span style="color:#aaa;font-size:.72rem;">No ID yet</span>
+              <?php endif; ?>
+            </td>
             <td>
               <?php if ($atype): ?>
-              <span style="background:<?= $tbg ?>;color:<?= $tclr ?>;border-radius:20px;
-                           padding:2px 8px;font-size:.7rem;font-weight:700;">
+              <span style="display:block;background:<?= $tbg ?>;color:<?= $tclr ?>;border-radius:20px;
+                           padding:2px 8px;font-size:.7rem;font-weight:700;margin-bottom:3px;width:fit-content;">
                 <?= htmlspecialchars($atype) ?>
               </span>
-              <?php else: ?>
-              <span style="color:#aaa;font-size:.75rem;">—</span>
+              <?php endif; ?>
+              <?php if ($stype): ?>
+              <span style="display:block;background:<?= $sbg ?>;color:<?= $sclr ?>;border-radius:20px;
+                           padding:2px 8px;font-size:.7rem;font-weight:700;width:fit-content;">
+                <?= htmlspecialchars($stype) ?>
+              </span>
               <?php endif; ?>
             </td>
             <td>
@@ -174,48 +226,25 @@ $conn->close();
                   ['RC', 'Report Card', (int)$app['rc_count'], (int)$app['rc_approved'], (int)$app['rc_rejected']],
                   ['GM', 'Good Moral',  (int)$app['gm_count'], (int)$app['gm_approved'], (int)$app['gm_rejected']],
               ];
-              $all_approved = $app['bc_approved'] && $app['rc_approved'] && $app['gm_approved'];
               ?>
-              <div style="display:flex;flex-direction:column;gap:4px;">
+              <div style="display:flex;flex-direction:column;gap:3px;">
                 <?php foreach ($docs_info as [$code, $label, $count, $approved, $rejected]):
-                  if ($approved) {
-                      $icon='fa-circle-check'; $clr='#16a34a'; $lbl='Approved';
-                  } elseif ($count === 0) {
-                      $icon='fa-circle-xmark'; $clr='#d1d5db'; $lbl='Not uploaded';
-                  } elseif ($rejected === $count) {
-                      $icon='fa-circle-xmark'; $clr='#dc2626'; $lbl='Rejected';
-                  } else {
-                      $icon='fa-clock'; $clr='#d97706'; $lbl='Pending';
-                  }
+                  if ($approved) { $icon='fa-circle-check'; $clr='#16a34a'; }
+                  elseif ($count === 0) { $icon='fa-circle-xmark'; $clr='#d1d5db'; }
+                  elseif ($rejected === $count) { $icon='fa-circle-xmark'; $clr='#dc2626'; }
+                  else { $icon='fa-clock'; $clr='#d97706'; }
                 ?>
-                <div style="display:flex;align-items:center;gap:5px;font-size:.72rem;white-space:nowrap;">
-                  <i class="fa-solid <?= $icon ?>" style="color:<?= $clr ?>;font-size:.7rem;flex-shrink:0;"></i>
-                  <span style="color:#555;font-weight:600;min-width:68px;"><?= $label ?></span>
-                  <span style="color:<?= $clr ?>;font-weight:700;"><?= $lbl ?></span>
-                  <?php if ($count > 0): ?>
-                  <span style="color:#aaa;font-size:.65rem;">(<?= $count ?>×)</span>
-                  <?php endif; ?>
+                <div style="display:flex;align-items:center;gap:4px;font-size:.7rem;">
+                  <i class="fa-solid <?= $icon ?>" style="color:<?= $clr ?>;flex-shrink:0;"></i>
+                  <span style="color:#555;"><?= $label ?></span>
                 </div>
                 <?php endforeach; ?>
-                <?php if ($all_approved): ?>
-                <div style="margin-top:3px;">
-                  <span style="background:#dcfce7;color:#16a34a;padding:1px 7px;border-radius:20px;font-size:.68rem;font-weight:700;">
-                    ✓ All Approved
-                  </span>
-                </div>
-                <?php elseif ($app['doc_count'] == 0): ?>
-                <div style="margin-top:3px;">
-                  <span style="background:#fee2e2;color:#dc2626;padding:1px 7px;border-radius:20px;font-size:.68rem;font-weight:700;">
-                    No Documents
-                  </span>
-                </div>
-                <?php endif; ?>
               </div>
             </td>
             <td style="font-size:.75rem;color:#888;"><?= date('M d, Y', strtotime($app['submitted_at'])) ?></td>
             <td class="actions-cell">
-              <?php if ($filter==='Pending'): ?>
-              <button class="btn-icon val-approve-btn" title="Approve" data-id="<?= (int)$app['id'] ?>">
+              <?php if ($filter==='Processing'): ?>
+              <button class="btn-icon val-approve-btn" title="Approve & Enroll" data-id="<?= (int)$app['id'] ?>">
                 <i class="fa-solid fa-circle-check" style="color:#22c55e;font-size:1rem;pointer-events:none;"></i>
               </button>
               <button class="btn-icon val-reject-btn" title="Reject" data-id="<?= (int)$app['id'] ?>">

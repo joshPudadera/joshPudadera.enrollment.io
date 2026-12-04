@@ -1,7 +1,7 @@
 <?php
 session_start();
 $type = trim($_GET['type'] ?? $_SESSION['enroll']['applicant_type'] ?? '');
-$valid_types = ['Freshman', 'Senior High'];
+$valid_types = ['College', 'Senior High'];
 if (!$type || !in_array($type, $valid_types)) {
     header('Location: applicant_type.php'); exit;
 }

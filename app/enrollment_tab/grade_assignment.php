@@ -10,7 +10,7 @@ $sess_initial = strtoupper(substr($_SESSION['first_name'] ?? 'U', 0, 1));
 @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS cross_status ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'");
 @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS grade_confirmed TINYINT(1) NOT NULL DEFAULT 0");
 @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS confirmed_year_level VARCHAR(50) DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS applicant_type ENUM('Freshman','Senior High','Octoberian','Transferee') DEFAULT NULL");
+@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS applicant_type ENUM('College','Senior High','Octoberian','Transferee') DEFAULT NULL");
 @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS transfer_year_level VARCHAR(50) DEFAULT NULL");
 
 // ── Step 4 of 7: Grade Level Assignment ──────────────────────
@@ -26,7 +26,12 @@ $rows_per_page = 10;
 $page_p = max(1, (int)($_GET['page_p'] ?? 1));
 $page_d = max(1, (int)($_GET['page_d'] ?? 1));
 
-$base_where = "p.status = 'Approved' AND p.cross_status = 'Cleared'";
+// ── Grade Assignment ─────────────────────────────────────────
+// Gate:  p.status = 'Enrolled'  (ID already generated)
+//        AND p.cross_status = 'Cleared'
+//        AND p.grade_confirmed = 0 (pending) or 1 (done)
+
+$base_where = "p.status = 'Enrolled' AND p.cross_status = 'Cleared'";
 if ($search) {
     $esc = $conn->real_escape_string($search);
     $base_where .= " AND (p.first_name LIKE '%$esc%' OR p.last_name LIKE '%$esc%' OR p.ref_number LIKE '%$esc%')";
@@ -75,7 +80,7 @@ if ($res2) while ($r = $res2->fetch_assoc()) $done[] = $r;
 
 // How many are blocked by Flagged cross_status (for info banner)
 $flagged_count = (int)$conn->query(
-    "SELECT COUNT(*) c FROM pre_registrations WHERE status='Approved' AND cross_status='Flagged'"
+    "SELECT COUNT(*) c FROM pre_registrations WHERE status='Enrolled' AND cross_status='Flagged'"
 )->fetch_assoc()['c'];
 ?>
 <!DOCTYPE html>
@@ -156,7 +161,7 @@ $flagged_count = (int)$conn->query(
             $suggested_yr = $p['year_level'];
             if ($atype === 'Transferee' && $xfer_yr) $suggested_yr = $xfer_yr;
             $type_color = match($atype) {
-                'Freshman'    => ['#dcfce7','#16a34a'],
+                'College'     => ['#dcfce7','#16a34a'],
                 'Senior High' => ['#eff6ff','#2563eb'],
                 'Octoberian'  => ['#faf5ff','#7c3aed'],
                 'Transferee'  => ['#fff7ed','#d97706'],
@@ -177,19 +182,34 @@ $flagged_count = (int)$conn->query(
             <td style="font-size:.78rem;"><?= htmlspecialchars(preg_replace('/Bachelor of Science in /i','BS ',$p['course'])) ?></td>
             <td style="font-size:.72rem;color:#2563eb;"><?= htmlspecialchars($p['ref_number'] ?? '—') ?></td>
             <td>
+              <?php
+              $stype = $p['student_type'] ?? null;
+              $stype_colors = [
+                  'New Regular' => ['#dcfce7','#16a34a'],
+                  'Transferee'  => ['#fff7ed','#d97706'],
+                  'Returnee'    => ['#faf5ff','#7c3aed'],
+              ];
+              [$sbg,$sclr] = $stype_colors[$stype] ?? ['#f3f4f6','#6b7280'];
+              ?>
               <?php if ($atype): ?>
-              <span style="display:inline-flex;align-items:center;gap:4px;
-                           background:<?= $type_color[0] ?>;color:<?= $type_color[1] ?>;
-                           border-radius:20px;padding:3px 10px;font-size:.72rem;font-weight:700;">
+              <span style="display:inline-block;background:<?= $type_color[0] ?>;color:<?= $type_color[1] ?>;
+                           border-radius:20px;padding:2px 9px;font-size:.7rem;font-weight:700;margin-bottom:3px;">
                 <?= htmlspecialchars($atype) ?>
               </span>
+              <?php endif; ?>
+              <?php if ($stype): ?>
+              <span style="display:inline-block;background:<?= $sbg ?>;color:<?= $sclr ?>;
+                           border-radius:20px;padding:2px 9px;font-size:.7rem;font-weight:700;">
+                <?= htmlspecialchars($stype) ?>
+              </span>
+              <?php endif; ?>
+              <?php if (!$atype && !$stype): ?>
+              <span style="color:#aaa;font-size:.75rem;">—</span>
+              <?php endif; ?>
               <?php if ($atype === 'Transferee' && $xfer_yr): ?>
               <div style="font-size:.68rem;color:#d97706;margin-top:3px;">
-                Transferring into: <strong><?= htmlspecialchars($xfer_yr) ?></strong>
+                Into: <strong><?= htmlspecialchars($xfer_yr) ?></strong>
               </div>
-              <?php endif; ?>
-              <?php else: ?>
-              <span style="color:#aaa;font-size:.75rem;">—</span>
               <?php endif; ?>
             </td>
             <td>
@@ -250,7 +270,7 @@ $flagged_count = (int)$conn->query(
       <?php if ($done): ?>
       <table class="crud-table">
         <thead><tr>
-          <th>Name</th><th>Course</th><th>Confirmed Year Level</th><th>Cross Status</th>
+          <th>Name</th><th>Course</th><th>Type</th><th>Confirmed Year Level</th><th>Cross Status</th>
         </tr></thead>
         <tbody>
           <?php foreach ($done as $p):
@@ -261,10 +281,38 @@ $flagged_count = (int)$conn->query(
                 'Flagged'   => '#dc2626',
                 default     => '#6b7280',
             };
+            $d_atype = $p['applicant_type'] ?? null;
+            $d_stype = $p['student_type']   ?? null;
+            $d_atype_colors = [
+                'College'     => ['#dcfce7','#16a34a'],
+                'Senior High' => ['#eff6ff','#2563eb'],
+            ];
+            $d_stype_colors = [
+                'New Regular' => ['#dcfce7','#16a34a'],
+                'Transferee'  => ['#fff7ed','#d97706'],
+                'Returnee'    => ['#faf5ff','#7c3aed'],
+            ];
           ?>
           <tr>
             <td><?= htmlspecialchars($p['first_name'] . ' ' . $p['last_name']) ?></td>
             <td style="font-size:.78rem;"><?= htmlspecialchars(preg_replace('/Bachelor of Science in /i','BS ',$p['course'])) ?></td>
+            <td>
+              <?php if ($d_atype): [$abg,$aclr] = $d_atype_colors[$d_atype] ?? ['#f3f4f6','#6b7280']; ?>
+              <span style="display:inline-block;background:<?= $abg ?>;color:<?= $aclr ?>;
+                           border-radius:20px;padding:2px 8px;font-size:.68rem;font-weight:700;margin-bottom:3px;">
+                <?= htmlspecialchars($d_atype) ?>
+              </span>
+              <?php endif; ?>
+              <?php if ($d_stype): [$sbg,$sclr] = $d_stype_colors[$d_stype] ?? ['#f3f4f6','#6b7280']; ?>
+              <span style="display:inline-block;background:<?= $sbg ?>;color:<?= $sclr ?>;
+                           border-radius:20px;padding:2px 8px;font-size:.68rem;font-weight:700;">
+                <?= htmlspecialchars($d_stype) ?>
+              </span>
+              <?php endif; ?>
+              <?php if (!$d_atype && !$d_stype): ?>
+              <span style="color:#aaa;font-size:.72rem;">—</span>
+              <?php endif; ?>
+            </td>
             <td><span class="badge-active"><?= htmlspecialchars($yr) ?></span></td>
             <td>
               <span style="font-size:.72rem;font-weight:700;color:<?= $cs_color ?>;">

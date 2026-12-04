@@ -15,7 +15,7 @@ if (enrollment_tables_exist($conn)) {
     $conn->query("ALTER TABLE enrollment_documents ADD COLUMN IF NOT EXISTS extracted_name VARCHAR(255) DEFAULT NULL");
     $conn->query("ALTER TABLE enrollment_documents ADD COLUMN IF NOT EXISTS name_match_status ENUM('match','mismatch','unverified') NOT NULL DEFAULT 'unverified'");
     $conn->query("ALTER TABLE enrollment_documents MODIFY COLUMN document_type
-        ENUM('Form137','BirthCertificate','ReportCard','GoodMoral','IDPhoto','Other') NOT NULL");
+        ENUM('Form137','BirthCertificate','ReportCard','GoodMoral','IDPhoto','TranscriptOfRecords','HonorableDismissal','NCEResult','Other') NOT NULL");
     mysqli_report(MYSQLI_REPORT_STRICT);
 }
 
@@ -32,14 +32,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ref_number'])) {
     $ref_input = strtoupper(trim($_POST['ref_number']));
     $esc = $conn->real_escape_string($ref_input);
     $r = $conn->query(
-        "SELECT id, ref_number, first_name, last_name, course, year_level, status
+        "SELECT id, ref_number, first_name, last_name, course, year_level, status, applicant_type
          FROM pre_registrations WHERE UPPER(ref_number)='$esc' LIMIT 1"
     );
     if ($r && $row = $r->fetch_assoc()) {
-        $_SESSION['upload_pre_reg_id'] = (int)$row['id'];
-        $_SESSION['upload_ref']        = $row['ref_number'];
-        $_SESSION['upload_name']       = trim($row['first_name'].' '.$row['last_name']);
-        $_SESSION['upload_course']     = $row['course'];
+        $_SESSION['upload_pre_reg_id']    = (int)$row['id'];
+        $_SESSION['upload_ref']           = $row['ref_number'];
+        $_SESSION['upload_name']          = trim($row['first_name'].' '.$row['last_name']);
+        $_SESSION['upload_course']        = $row['course'];
+        $_SESSION['upload_applicant_type'] = $row['applicant_type'] ?? '';
         header('Location: upload.php'); exit;
     } else {
         $ref_err = 'Reference number not found. Please check and try again.';
@@ -59,13 +60,18 @@ if (isset($_GET['change'])) {
 // Load pre-reg from session
 if ($pre_reg_id) {
     $r = $conn->query(
-        "SELECT id, ref_number, first_name, last_name, course, year_level, status
+        "SELECT id, ref_number, first_name, last_name, course, year_level, status, applicant_type
          FROM pre_registrations WHERE id=$pre_reg_id LIMIT 1"
     );
     if ($r) $pre_reg = $r->fetch_assoc();
     if (!$pre_reg) {
         unset($_SESSION['upload_pre_reg_id']);
         $pre_reg_id = 0;
+    } else {
+        // Keep applicant_type in session in case it wasn't set at lookup time
+        if (empty($_SESSION['upload_applicant_type'])) {
+            $_SESSION['upload_applicant_type'] = $pre_reg['applicant_type'] ?? '';
+        }
     }
 }
 
@@ -101,7 +107,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['doc_file']) && $pre_
     $doc_type = trim($_POST['document_type'] ?? '');
     $file     = $_FILES['doc_file'];
     $ext      = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-    $allowed_types = ['BirthCertificate','ReportCard','GoodMoral'];
 
     if (!$doc_type || !in_array($doc_type, $allowed_types)) {
         $err = 'Please select a document type.';
@@ -184,6 +189,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['doc_file']) && $pre_
 }
 
 if (!empty($_GET['ok'])) $msg = htmlspecialchars($_GET['ok']);
+
+// ── Document slots based on applicant type ───────────────────
+function get_slot_defs(string $applicant_type): array {
+    return match($applicant_type) {
+        'Transferee' => [
+            'TranscriptOfRecords' => ['Transcript of Records',      'From your previous school.'],
+            'HonorableDismissal'  => ['Honorable Dismissal',        'Issued by your previous school.'],
+            'BirthCertificate'    => ['PSA Birth Certificate',      'PSA-authenticated copy.'],
+        ],
+        'Senior High' => [
+            'Form137'          => ['Form 137',                   'From your Junior High School.'],
+            'NCEResult'        => ['Photocopy of NCAE Result',   'Your National Career Assessment Examination result.'],
+            'BirthCertificate' => ['PSA Birth Certificate',     'PSA-authenticated copy.'],
+        ],
+        'College' => [
+            'Form137'          => ['Form 137',               'From your previous school.'],
+            'BirthCertificate' => ['PSA Birth Certificate',  'PSA-authenticated copy.'],
+        ],
+        default => [
+            'Form137'          => ['Form 137',               'From your previous school.'],
+            'BirthCertificate' => ['PSA Birth Certificate',  'PSA-authenticated copy.'],
+        ],
+    };
+}
+
+$applicant_type = $_SESSION['upload_applicant_type'] ?? ($pre_reg['applicant_type'] ?? 'College');
+$slot_defs      = get_slot_defs($applicant_type);
+$allowed_types  = array_keys($slot_defs);
 
 // ─────────────────────────────────────────────────────────────
 // Load current docs
@@ -367,6 +400,10 @@ include __DIR__ . '/header.php';
         Ref: <strong><?= htmlspecialchars($_SESSION['upload_ref'] ?? '') ?></strong>
         &nbsp;·&nbsp;
         <?= htmlspecialchars(preg_replace('/Bachelor of Science in /i','BS ',$pre_reg['course'] ?? '')) ?>
+        <?php if ($applicant_type): ?>
+        &nbsp;·&nbsp;
+        <span style="font-weight:700;color:#1e40af;"><?= htmlspecialchars($applicant_type) ?></span>
+        <?php endif; ?>
       </div>
     </div>
     <a href="upload.php?change=1"

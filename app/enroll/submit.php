@@ -29,7 +29,7 @@ $place_of_birth  = trim($d['place_of_birth']       ?? '');
 $address         = trim($d['address']              ?? '');
 $course          = trim($d['course']               ?? '');
 $branch          = trim($d['branch']               ?? '');
-$atype           = trim($d['applicant_type']       ?? 'Freshman');
+$atype           = trim($d['applicant_type']       ?? 'College');
 $student_type    = trim($d['student_type']         ?? 'New Regular');
 $prev            = trim($d['prev_school']          ?? '');
 $prev_address    = trim($d['prev_school_address']  ?? '');
@@ -57,11 +57,13 @@ $emerg_rel       = trim($d['emergency_relation']   ?? '');
 $emerg_phone     = trim($d['emergency_phone']      ?? '');
 
 $year = $last_yr ?: '1st Year';
-if ($atype === 'Freshman') $year = '1st Year';
+if ($atype === 'College') $year = '1st Year';
 
 // ── Ensure all columns exist (idempotent) ─────────────────────
 @$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN user_id INT UNSIGNED NULL DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN applicant_type ENUM('Freshman','Senior High') DEFAULT NULL");
+@$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN applicant_type ENUM('College','Senior High') DEFAULT NULL");
+@$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'");
+@$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS cross_status ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'");
 @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS student_type VARCHAR(30) DEFAULT NULL");
 @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS middle_name VARCHAR(100) DEFAULT NULL");
 @$conn->query("ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS suffix VARCHAR(20) DEFAULT NULL");
@@ -110,7 +112,7 @@ $cols = 'first_name, last_name, middle_name, suffix,
          guardian_name, guardian_relation, guardian_phone,
          emergency_name, emergency_relation, emergency_phone,
          ref_number, status';
-$vals  = "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Pending'";
+$vals  = "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Processing'";
 $types = 'ssssssssssssssssssssssssssssssssssssssss';
 $params = [
     $first, $last, $middle, $suffix,
@@ -137,12 +139,182 @@ $stmt->bind_param($types, ...$params);
 if (!$stmt->execute()) {
     error_log('pre_registrations insert failed: ' . $conn->error);
 }
+$new_pre_reg_id = (int)$conn->insert_id;
 $stmt->close();
+
+// ── Auto cross-enrollment check on submission ─────────────────
+// If the student's name has no conflict with existing approved/enrolled
+// students, set cross_status='Cleared' so they skip the cross-enrollment
+// review step and go straight to grade assignment.
+if ($new_pre_reg_id) {
+    $fn_e = $conn->real_escape_string(trim($first));
+    $ln_e = $conn->real_escape_string(trim($last));
+    $has_match = false;
+
+    $mc1 = $conn->query(
+        "SELECT id FROM pre_registrations
+         WHERE id != $new_pre_reg_id
+           AND status IN ('Processing','Approved','Enrolled')
+           AND LOWER(TRIM(first_name)) = LOWER('$fn_e')
+           AND LOWER(TRIM(last_name))  = LOWER('$ln_e')
+         LIMIT 1"
+    );
+    if ($mc1 && $mc1->num_rows > 0) $has_match = true;
+
+    if (!$has_match) {
+        $mc2 = $conn->query(
+            "SELECT id FROM students
+             WHERE LOWER(TRIM(first_name)) = LOWER('$fn_e')
+               AND LOWER(TRIM(last_name))  = LOWER('$ln_e')
+             LIMIT 1"
+        );
+        if ($mc2 && $mc2->num_rows > 0) $has_match = true;
+    }
+
+    if (!$has_match) {
+        $conn->query("UPDATE pre_registrations SET cross_status='Cleared' WHERE id=$new_pre_reg_id");
+    }
+}
+// ── Create student account immediately on submission ──────────
+$_cred_username  = '';
+$_cred_pass      = '';
+$_cred_email_ok  = false;
+
+if ($new_pre_reg_id) {
+    // Ensure must_change_password column exists
+    @$conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password TINYINT(1) NOT NULL DEFAULT 0");
+
+    // Build username:  fLast#YY0000001
+    $_year2     = date('y');
+    $_seq       = str_pad($new_pre_reg_id, 7, '0', STR_PAD_LEFT);
+    $_base_user = strtolower(substr($first, 0, 1)) . preg_replace('/[^A-Za-z]/', '', $last);
+    $_username  = $_base_user . '#' . $_year2 . $_seq;
+
+    // Build temp password:  #XX8080  (last 2 chars of last name, uppercase)
+    $_last_clean = preg_replace('/[^A-Za-z]/', '', $last);
+    $_last2      = strtoupper(substr($_last_clean, -2, 2));
+    $_temp_pass  = '#' . $_last2 . '8080';
+    $_hash       = password_hash($_temp_pass, PASSWORD_DEFAULT);
+
+    // Determine email to use — avoid collisions with admin accounts
+    $_use_email = $email;
+    $ec = $conn->prepare('SELECT id, role FROM users WHERE email=? LIMIT 1');
+    $ec->bind_param('s', $email); $ec->execute();
+    $_eu = $ec->get_result()->fetch_assoc(); $ec->close();
+
+    if ($_eu) {
+        // A user with this email already exists
+        if ($_eu['role'] === 'admin') {
+            // Admin email — create with prefixed email to avoid collision
+            $_use_email = 'stu' . $new_pre_reg_id . '.' . $email;
+        } else {
+            // Existing student account — link it directly instead of creating a new one
+            $_existing_uid = (int)$_eu['id'];
+            $ulk2 = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
+            $ulk2->bind_param('ii', $_existing_uid, $new_pre_reg_id);
+            $ulk2->execute(); $ulk2->close();
+            // Retrieve their username for the confirmation page
+            $uq = $conn->prepare('SELECT username FROM users WHERE id=? LIMIT 1');
+            $uq->bind_param('i', $_existing_uid); $uq->execute();
+            $ur = $uq->get_result()->fetch_assoc(); $uq->close();
+            $_cred_username = $ur['username'] ?? '';
+            $_cred_pass     = $_temp_pass; // same deterministic formula
+            goto send_email_block;
+        }
+    }
+
+    // Check for duplicate username and make it unique if needed
+    $_final_username = $_username;
+    $ucheck = $conn->prepare('SELECT id FROM users WHERE username=? LIMIT 1');
+    $ucheck->bind_param('s', $_final_username); $ucheck->execute();
+    if ($ucheck->get_result()->num_rows > 0) {
+        // Append pre_reg_id to guarantee uniqueness
+        $_final_username = $_username . '_' . $new_pre_reg_id;
+    }
+    $ucheck->close();
+    $_username = $_final_username;
+
+    $ins = $conn->prepare("INSERT INTO users (username,email,first_name,last_name,password_hash,role,must_change_password) VALUES (?,?,?,?,?,'student',1)");
+    $ins->bind_param('sssss', $_username, $_use_email, $first, $last, $_hash);
+    if ($ins->execute()) {
+        $_new_uid = (int)$conn->insert_id;
+        $ins->close();
+        // Link user to pre_registration
+        $ulk = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
+        $ulk->bind_param('ii', $_new_uid, $new_pre_reg_id);
+        $ulk->execute(); $ulk->close();
+
+        $_cred_username = $_username;
+        $_cred_pass     = $_temp_pass;
+    } else {
+        error_log('Failed to create student account for pre_reg_id=' . $new_pre_reg_id . ': ' . $conn->error);
+        $ins->close();
+    }
+
+    send_email_block:
+
+    // ── Send credentials email (non-fatal) ───────────────────
+    if ($_cred_username) {
+        require_once __DIR__ . '/../shared/mailer.php';
+
+        // Resolve APP_URL
+        $_app_url = '';
+        $_env_file = __DIR__ . '/../.env';
+        if (file_exists($_env_file)) {
+            foreach (file($_env_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $_ln) {
+                $_ln = trim($_ln);
+                if ($_ln === '' || $_ln[0] === '#') continue;
+                if (str_starts_with($_ln, 'APP_URL=')) { $_app_url = trim(substr($_ln, 8)); break; }
+            }
+        }
+        if (!$_app_url) {
+            $_proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+            $_host  = $_SERVER['HTTP_HOST'] ?? 'localhost';
+            $_root  = dirname(dirname($_SERVER['SCRIPT_NAME'] ?? '/enroll/submit.php'));
+            $_root  = ($_root === '/' || $_root === '\\') ? '' : $_root;
+            $_app_url = "$_proto://$_host$_root";
+        }
+
+        $_sc = preg_replace('/Bachelor of Science in /i', 'BS ', $course);
+        $_email_body = email_template(
+            'Your BCP Student Account is Ready!',
+            "<p style='color:#333;font-size:14px;line-height:1.7;'>Dear <strong>$first $last</strong>,</p>
+             <p style='color:#333;font-size:14px;line-height:1.7;'>
+               Your enrollment application for <strong>$_sc</strong> has been received and your
+               student portal account is now <strong style='color:#16a34a;'>active</strong>.
+             </p>
+             <p style='color:#333;font-size:14px;line-height:1.7;'>
+               <strong>Reference No:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>{$ref}</code><br>
+               <strong>Username:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>{$_cred_username}</code><br>
+               <strong>Temporary Password:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>{$_cred_pass}</code>
+             </p>
+             <p style='color:#333;font-size:14px;line-height:1.7;'>
+               You will be asked to change your password on your first login.<br>
+               Keep these credentials private.
+             </p>
+             <p style='color:#333;font-size:14px;line-height:1.7;color:#888;'>
+               Your application is now under review. You will receive another email once it has been fully processed.
+             </p>",
+            rtrim($_app_url, '/') . '/auth/signin.php', 'Sign In to Student Portal →'
+        );
+
+        try {
+            send_email($email, 'Your BCP Student Portal Account is Ready', $_email_body);
+            $_cred_email_ok = true;
+        } catch (Throwable $_e) {
+            error_log('[BCP Mailer] submit.php: failed to send credentials to ' . $email . ': ' . $_e->getMessage());
+        }
+    }
+}
+
 $conn->close();
 
 $saved_ref = $_SESSION['enroll_ref'];
 unset($_SESSION['enroll']);
-$_SESSION['enroll_ref'] = $saved_ref;
+$_SESSION['enroll_ref']      = $saved_ref;
+$_SESSION['enroll_username'] = $_cred_username;
+$_SESSION['enroll_pass']     = $_cred_pass;
+$_SESSION['enroll_email_ok'] = $_cred_email_ok;
 
 header('Location: confirmation.php');
 exit;

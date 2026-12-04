@@ -160,7 +160,17 @@ if ($py_exit !== 0 || !file_exists($output_file)) {
     generated_by VARCHAR(150) DEFAULT NULL,
     INDEX idx_pre_reg (pre_reg_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-@$conn->query("ALTER TABLE generated_documents ADD UNIQUE INDEX IF NOT EXISTS uq_pre_reg (pre_reg_id)");
+
+// Add UNIQUE index only if it doesn't already exist (IF NOT EXISTS is not valid for indexes)
+$idx_check = $conn->query(
+    "SELECT COUNT(*) AS cnt FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME   = 'generated_documents'
+       AND INDEX_NAME   = 'uq_pre_reg'"
+);
+if ($idx_check && (int)$idx_check->fetch_assoc()['cnt'] === 0) {
+    $conn->query("ALTER TABLE generated_documents ADD UNIQUE INDEX uq_pre_reg (pre_reg_id)");
+}
 
 $rel_path    = 'admin/generated_docs/' . basename($output_file);
 $gen_by      = trim(($_SESSION['first_name'] ?? '') . ' ' . ($_SESSION['last_name'] ?? ''));
@@ -174,8 +184,13 @@ $ins = $conn->prepare(
        file_name=VALUES(file_name), file_path=VALUES(file_path),
        generated_at=NOW(), generated_by=VALUES(generated_by)"
 );
-// Add unique key if not present
-@$conn->query("ALTER TABLE generated_documents ADD UNIQUE INDEX IF NOT EXISTS uq_pre_reg (pre_reg_id)");
+if (!$ins) {
+    // Unique key may still be missing — fall back to plain INSERT IGNORE
+    $ins = $conn->prepare(
+        "INSERT IGNORE INTO generated_documents (pre_reg_id, file_name, file_path, generated_by)
+         VALUES (?,?,?,?)"
+    );
+}
 $ins->bind_param('isss', $pre_reg_id, $fname_store, $rel_path, $gen_by);
 $ins->execute();
 $ins->close();

@@ -77,9 +77,13 @@ $page = min($page, $total_pages);
 
 $users = [];
 $res = $conn->query(
-    "SELECT id, username, first_name, last_name, email, role, created_at
-     FROM users WHERE $where
-     ORDER BY role ASC, last_name ASC
+    "SELECT u.id, u.username, u.first_name, u.last_name, u.email, u.role, u.created_at,
+            p.id AS pre_reg_id, p.last_name AS pr_last_name,
+            p.student_type, p.applicant_type
+     FROM users u
+     LEFT JOIN pre_registrations p ON p.user_id = u.id
+     WHERE $where
+     ORDER BY u.role ASC, u.last_name ASC
      LIMIT $rows_per_page OFFSET " . (($page - 1) * $rows_per_page)
 );
 if ($res) while ($r = $res->fetch_assoc()) $users[] = $r;
@@ -146,6 +150,7 @@ ob_start();
         <th>Username</th>
         <th>Email</th>
         <th>Role</th>
+        <th>Temp Password</th>
         <th>Joined</th>
         <th style="text-align:center;">Actions</th>
       </tr>
@@ -164,6 +169,14 @@ ob_start();
         $uname    = htmlspecialchars($u['username']);
         $fullname = htmlspecialchars(trim($u['first_name'] . ' ' . $u['last_name']));
         $uemail   = htmlspecialchars($u['email']);
+
+        // Reconstruct temp password from last name
+        // Formula: # + last 2 alpha chars of last name (uppercase) + 8080
+        $last_for_pw  = $u['pr_last_name'] ?: $u['last_name'];
+        $last_clean   = preg_replace('/[^A-Za-z]/', '', $last_for_pw);
+        $last2        = strtoupper(substr($last_clean, -2, 2));
+        $temp_password = $last2 ? '#' . $last2 . '8080' : '—';
+        $pw_id = 'pw-' . $uid;
       ?>
       <tr <?= $u['role'] === 'staff' ? 'style="background:#fdfbff;"' : '' ?>>
         <td>
@@ -175,19 +188,68 @@ ob_start();
           <?php endif; ?>
         </td>
         <td style="color:#2563eb;font-weight:600;"><?= $uname ?></td>
-        <td style="font-size:.78rem;">
-          <?= $uemail ?>
-          <?php if ($u['role'] === 'staff'): ?>
-          <div style="font-size:.68rem;color:#7c3aed;margin-top:2px;">
-            <i class="fa-solid fa-key"></i> Use Reset Password to change
-          </div>
-          <?php endif; ?>
-        </td>
+        <td style="font-size:.78rem;"><?= $uemail ?></td>
         <td>
           <?php if ($role_style): ?>
           <span style="<?= $role_style ?>"><?= ucfirst($u['role']) ?></span>
           <?php else: ?>
           <span class="<?= $role_color ?>"><?= ucfirst($u['role']) ?></span>
+          <?php endif; ?>
+          <?php
+          // For students, show applicant type + student sub-type beneath the role badge
+          if ($u['role'] === 'student'):
+            $stype_colors = [
+              'New Regular' => ['#dcfce7','#16a34a'],
+              'Transferee'  => ['#fff7ed','#d97706'],
+              'Returnee'    => ['#faf5ff','#7c3aed'],
+            ];
+            $atype_colors = [
+              'College'     => ['#eff6ff','#2563eb'],
+              'Senior High' => ['#f0fdf4','#059669'],
+            ];
+            $stype = $u['student_type']   ?? null;
+            $atype = $u['applicant_type'] ?? null;
+          ?>
+          <div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;">
+            <?php if ($atype): [$abg,$aclr] = $atype_colors[$atype] ?? ['#f3f4f6','#6b7280']; ?>
+            <span style="background:<?= $abg ?>;color:<?= $aclr ?>;padding:2px 7px;
+                         border-radius:20px;font-size:.65rem;font-weight:700;">
+              <?= htmlspecialchars($atype) ?>
+            </span>
+            <?php endif; ?>
+            <?php if ($stype): [$sbg,$sclr] = $stype_colors[$stype] ?? ['#f3f4f6','#6b7280']; ?>
+            <span style="background:<?= $sbg ?>;color:<?= $sclr ?>;padding:2px 7px;
+                         border-radius:20px;font-size:.65rem;font-weight:700;">
+              <?= htmlspecialchars($stype) ?>
+            </span>
+            <?php endif; ?>
+          </div>
+          <?php endif; ?>
+        </td>
+        <td>
+          <?php if ($u['role'] !== 'admin' && $temp_password !== '—'): ?>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <code id="<?= $pw_id ?>" style="font-size:.8rem;background:#f3f4f6;padding:2px 8px;
+                   border-radius:4px;letter-spacing:.04em;filter:blur(4px);transition:filter .2s;
+                   user-select:none;cursor:pointer;"
+                  onclick="this.style.filter=this.style.filter?'':'blur(4px)'"
+                  title="Click to reveal"><?= htmlspecialchars($temp_password) ?></code>
+            <button onclick="
+                var el=document.getElementById('<?= $pw_id ?>');
+                navigator.clipboard&&navigator.clipboard.writeText('<?= htmlspecialchars($temp_password) ?>').then(function(){
+                    var b=event.target.closest('button');
+                    b.innerHTML='<i class=\'fa-solid fa-check\'></i>';
+                    setTimeout(function(){b.innerHTML='<i class=\'fa-solid fa-copy\'></i>';},1500);
+                });
+                el.style.filter='';"
+                style="background:none;border:none;color:#9ca3af;cursor:pointer;padding:2px 4px;
+                       font-size:.75rem;" title="Copy password">
+              <i class="fa-solid fa-copy"></i>
+            </button>
+          </div>
+          <div style="font-size:.65rem;color:#aaa;margin-top:2px;">Click to reveal</div>
+          <?php else: ?>
+          <span style="font-size:.75rem;color:#aaa;">—</span>
           <?php endif; ?>
         </td>
         <td style="font-size:.75rem;color:#888;"><?= date('M d, Y', strtotime($u['created_at'])) ?></td>
@@ -200,12 +262,12 @@ ob_start();
                   style="background:#eff6ff;border:1.5px solid #bfdbfe;border-radius:7px;
                          padding:6px 12px;color:#2563eb;font-size:.78rem;font-weight:600;
                          cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
-            <i class="fa-solid fa-key"></i> Reset Password
+            <i class="fa-solid fa-key"></i> Reset
           </button>
         </td>
       </tr>
       <?php endforeach; else: ?>
-      <tr><td colspan="6" style="text-align:center;padding:24px;color:#aaa;">No users found.</td></tr>
+      <tr><td colspan="7" style="text-align:center;padding:24px;color:#aaa;">No users found.</td></tr>
       <?php endif; ?>
     </tbody>
   </table>

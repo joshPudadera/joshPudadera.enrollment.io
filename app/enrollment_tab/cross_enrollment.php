@@ -17,7 +17,7 @@ $sess_initial = strtoupper(substr($_SESSION['first_name'] ?? 'U', 0, 1));
 $auto_cleared = 0;
 $unchecked_q = $conn->query(
     "SELECT id, first_name, last_name FROM pre_registrations
-     WHERE status = 'Approved' AND cross_status = 'Unchecked'"
+     WHERE status = 'Processing' AND cross_status = 'Unchecked'"
 );
 if ($unchecked_q) {
     while ($row = $unchecked_q->fetch_assoc()) {
@@ -30,7 +30,7 @@ if ($unchecked_q) {
         $mc1 = $conn->query(
             "SELECT id FROM pre_registrations
              WHERE id != $uid
-               AND status IN ('Approved','Enrolled')
+               AND status IN ('Processing','Approved','Enrolled')
                AND LOWER(TRIM(first_name)) = LOWER('$fn_e')
                AND LOWER(TRIM(last_name))  = LOWER('$ln_e')
              LIMIT 1"
@@ -62,7 +62,7 @@ if ($unchecked_q) {
 // in the waiting list so admins can see who is blocked at this step.
 $pending_cross_q = $conn->query(
     "SELECT id, course, year_level, cross_status FROM pre_registrations
-     WHERE status = 'Approved' AND cross_status IN ('Unchecked','Flagged')"
+     WHERE status = 'Processing' AND cross_status IN ('Unchecked','Flagged')"
 );
 if ($pending_cross_q) {
     while ($row = $pending_cross_q->fetch_assoc()) {
@@ -104,7 +104,7 @@ $filter_status = trim($_GET['cs']     ?? '');
 $rows_per_page = 10;
 $page          = max(1, (int)($_GET['page'] ?? 1));
 
-$base_where = "p.status = 'Approved'";
+$base_where = "p.status = 'Processing'";
 if ($search) {
     $esc = $conn->real_escape_string($search);
     $base_where .= " AND (p.first_name LIKE '%$esc%' OR p.last_name LIKE '%$esc%' OR p.ref_number LIKE '%$esc%')";
@@ -119,7 +119,7 @@ if ($filter_status) {
 }
 
 // Tab counts
-$cnt_q = $conn->query("SELECT cross_status, COUNT(*) c FROM pre_registrations WHERE status='Approved' GROUP BY cross_status");
+$cnt_q = $conn->query("SELECT cross_status, COUNT(*) c FROM pre_registrations WHERE status='Processing' GROUP BY cross_status");
 $status_counts = ['Unchecked'=>0,'Flagged'=>0,'Cleared'=>0];
 if ($cnt_q) while ($r = $cnt_q->fetch_assoc()) $status_counts[$r['cross_status']] = (int)$r['c'];
 
@@ -145,15 +145,17 @@ foreach ($students as &$p) {
     $fn = $conn->real_escape_string(trim($p['first_name']));
     $ln = $conn->real_escape_string(trim($p['last_name']));
     $id = (int)$p['id'];
+    $is_returnee = strtolower(trim($p['student_type'] ?? '')) === 'returnee';
 
     $conflicts = [];
+    $returnee_match = null; // best match from students table for returnees
 
     // 1. Other pre_registration rows with same name (excluding self), status Approved or Enrolled
     $q1 = $conn->query(
         "SELECT first_name, last_name, course, year_level, status, ref_number, applicant_type
          FROM pre_registrations
          WHERE id != $id
-           AND status IN ('Approved','Enrolled')
+           AND status IN ('Processing','Approved','Enrolled')
            AND LOWER(TRIM(first_name)) = LOWER('$fn')
            AND LOWER(TRIM(last_name))  = LOWER('$ln')
          ORDER BY status ASC"
@@ -183,14 +185,25 @@ foreach ($students as &$p) {
     );
     if ($q2) while ($row = $q2->fetch_assoc()) {
         $conflicts[] = [
-            'source'  => 'Enrolled Student',
-            'name'    => $row['first_name'] . ' ' . $row['last_name'],
-            'course'  => $row['course'],
-            'year'    => $row['year_level'],
-            'status'  => 'Enrolled',
-            'ref'     => $row['id_number'] ?? '',
-            'type'    => $row['section'] ?? '',
+            'source'   => 'Enrolled Student',
+            'name'     => $row['first_name'] . ' ' . $row['last_name'],
+            'course'   => $row['course'],
+            'year'     => $row['year_level'],
+            'status'   => 'Enrolled',
+            'ref'      => $row['id_number'] ?? '',
+            'type'     => $row['section'] ?? '',
+            'id_number'=> $row['id_number'] ?? '',
         ];
+        // Track best returnee match (enrolled student with same name + an ID)
+        if ($is_returnee && !$returnee_match && !empty($row['id_number'])) {
+            $returnee_match = [
+                'name'      => $row['first_name'] . ' ' . $row['last_name'],
+                'course'    => $row['course'],
+                'year'      => $row['year_level'],
+                'section'   => $row['section'] ?? '—',
+                'id_number' => $row['id_number'],
+            ];
+        }
     }
 
     // Deduplicate by course+status
@@ -200,12 +213,14 @@ foreach ($students as &$p) {
         $key = strtolower($c['course']) . '|' . strtolower($c['status']);
         if (!isset($seen[$key])) { $unique[] = $c; $seen[$key] = true; }
     }
-    $p['conflicts'] = $unique;
-    $p['has_conflict'] = count($unique) > 0;
+    $p['conflicts']       = $unique;
+    $p['has_conflict']    = count($unique) > 0;
+    $p['is_returnee']     = $is_returnee;
+    $p['returnee_match']  = $returnee_match;
 }
 unset($p);
 
-$pending_val = (int)$conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status='Pending'")->fetch_assoc()['c'];
+$pending_val = (int)$conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE status IN ('Pending','Processing')")->fetch_assoc()['c'];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -266,19 +281,6 @@ $pending_val = (int)$conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE
     <div class="page-title-bar">
       <h2 class="page-title"><i class="fa-solid fa-arrow-right-arrow-left"></i> Cross Enrollment</h2>
     </div>
-
-    <?php if ($pending_val > 0): ?>
-    <div style="margin:0 24px 14px;background:#fff7ed;border:1.5px solid #fcd34d;
-                border-radius:10px;padding:10px 16px;font-size:.82rem;color:#92400e;
-                display:flex;align-items:center;gap:10px;">
-      <i class="fa-solid fa-triangle-exclamation" style="flex-shrink:0;"></i>
-      <span>
-        <strong><?= $pending_val ?> student<?= $pending_val !== 1 ? 's' : '' ?></strong>
-        still awaiting enrollment validation.
-        <a href="validation.php" style="color:#d97706;font-weight:700;">Go to Validation →</a>
-      </span>
-    </div>
-    <?php endif; ?>
 
     <!-- Status filter tabs -->
     <div style="padding:0 24px;margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;">
@@ -377,59 +379,89 @@ $pending_val = (int)$conn->query("SELECT COUNT(*) c FROM pre_registrations WHERE
                 Ref: <?= htmlspecialchars($p['ref_number'] ?? '—') ?>
               </div>
 
-              <?php if ($has_conflict): ?>
-                <button class="conflict-toggle-btn"
-                        data-target="conflicts-<?= (int)$p['id'] ?>"
-                        style="display:inline-flex;align-items:center;gap:6px;
-                               background:#fee2e2;color:#dc2626;border:1.5px solid #fca5a5;
-                               border-radius:7px;padding:5px 12px;font-size:.72rem;font-weight:600;
-                               cursor:pointer;font-family:inherit;margin-top:8px;">
-                  <i class="fa-solid fa-triangle-exclamation"></i>
-                  <?= count($conflicts) ?> match<?= count($conflicts)!==1?'es':'' ?> found
-                  <i class="fa-solid fa-chevron-down conf-arrow" style="font-size:.65rem;transition:transform .2s;"></i>
-                </button>
-                <!-- Hidden by default — click to expand -->
-                <div id="conflicts-<?= (int)$p['id'] ?>" class="conflict-matches" style="display:none;margin-top:8px;">
-                  <?php foreach ($conflicts as $c):
-                    $src_class = $c['source'] === 'Enrolled Student' ? 'enrolled' : '';
-                    $status_style = match($c['status']) {
-                        'Enrolled'  => 'background:#dcfce7;color:#16a34a;',
-                        'Approved'  => 'background:#eff6ff;color:#2563eb;',
-                        default     => 'background:#f3f4f6;color:#6b7280;',
-                    };
-                    $course_short = preg_replace('/Bachelor of Science in /i','BS ',$c['course']);
-                  ?>
-                  <div class="conflict-match-row">
-                    <span class="match-source <?= $src_class ?>">
-                      <?= htmlspecialchars($c['source']) ?>
-                    </span>
-                    <div class="match-details">
-                      <span class="match-name"><?= htmlspecialchars($c['name']) ?></span>
-                      <span style="color:#aaa;margin:0 4px;">·</span>
-                      <span class="match-course"><?= htmlspecialchars($course_short) ?></span>
-                      <?php if ($c['year']): ?>
-                      <span style="color:#aaa;font-size:.7rem;"> <?= htmlspecialchars($c['year']) ?></span>
-                      <?php endif; ?>
-                      <?php if ($c['source']==='Enrolled Student' && $c['type']): ?>
-                      <span style="color:#aaa;font-size:.7rem;"> · Sec <?= htmlspecialchars($c['type']) ?></span>
-                      <?php endif; ?>
-                      <br>
-                      <span class="match-status-pill" style="<?= $status_style ?>">
-                        <?= htmlspecialchars($c['status']) ?>
-                      </span>
-                      <?php if ($c['ref']): ?>
-                      <span style="font-size:.65rem;color:#9ca3af;margin-left:4px;">
-                        <?= htmlspecialchars($c['ref']) ?>
-                      </span>
-                      <?php endif; ?>
-                    </div>
-                  </div>
-                  <?php endforeach; ?>
+              <?php
+              $is_returnee    = $p['is_returnee'];
+              $returnee_match = $p['returnee_match'];
+              ?>
+
+              <?php if ($is_returnee && $returnee_match): ?>
+              <!-- Special returnee match banner -->
+              <div style="margin-top:8px;background:#faf5ff;border:1.5px solid #c4b5fd;
+                          border-radius:8px;padding:8px 12px;font-size:.75rem;">
+                <div style="font-weight:700;color:#7c3aed;margin-bottom:4px;">
+                  <i class="fa-solid fa-rotate-left"></i> Returnee — Previous Enrollment Found
                 </div>
+                <div style="color:#4c1d95;">
+                  Past ID: <code style="background:#ede9fe;padding:1px 7px;border-radius:4px;
+                                        font-weight:700;letter-spacing:.04em;">
+                    <?= htmlspecialchars($returnee_match['id_number']) ?>
+                  </code>
+                </div>
+                <div style="color:#6b7280;margin-top:3px;">
+                  <?= htmlspecialchars(preg_replace('/Bachelor of Science in /i','BS ',$returnee_match['course'])) ?>
+                  · <?= htmlspecialchars($returnee_match['year']) ?>
+                  <?php if ($returnee_match['section'] !== '—'): ?>
+                  · Sec <?= htmlspecialchars($returnee_match['section']) ?>
+                  <?php endif; ?>
+                </div>
+                <div style="margin-top:5px;font-size:.68rem;color:#7c3aed;font-style:italic;">
+                  Admin can choose to reuse this ID during ID Generation.
+                </div>
+              </div>
+
+              <?php elseif ($has_conflict): ?>
+              <button class="conflict-toggle-btn"
+                      data-target="conflicts-<?= (int)$p['id'] ?>"
+                      style="display:inline-flex;align-items:center;gap:6px;
+                             background:#fee2e2;color:#dc2626;border:1.5px solid #fca5a5;
+                             border-radius:7px;padding:5px 12px;font-size:.72rem;font-weight:600;
+                             cursor:pointer;font-family:inherit;margin-top:8px;">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                <?= count($conflicts) ?> match<?= count($conflicts)!==1?'es':'' ?> found
+                <i class="fa-solid fa-chevron-down conf-arrow" style="font-size:.65rem;transition:transform .2s;"></i>
+              </button>
+              <div id="conflicts-<?= (int)$p['id'] ?>" class="conflict-matches" style="display:none;margin-top:8px;">
+                <?php foreach ($conflicts as $c):
+                  $src_class = $c['source'] === 'Enrolled Student' ? 'enrolled' : '';
+                  $status_style = match($c['status']) {
+                      'Enrolled'  => 'background:#dcfce7;color:#16a34a;',
+                      'Approved'  => 'background:#eff6ff;color:#2563eb;',
+                      default     => 'background:#f3f4f6;color:#6b7280;',
+                  };
+                  $course_short = preg_replace('/Bachelor of Science in /i','BS ',$c['course']);
+                ?>
+                <div class="conflict-match-row">
+                  <span class="match-source <?= $src_class ?>">
+                    <?= htmlspecialchars($c['source']) ?>
+                  </span>
+                  <div class="match-details">
+                    <span class="match-name"><?= htmlspecialchars($c['name']) ?></span>
+                    <span style="color:#aaa;margin:0 4px;">·</span>
+                    <span class="match-course"><?= htmlspecialchars($course_short) ?></span>
+                    <?php if ($c['year']): ?>
+                    <span style="color:#aaa;font-size:.7rem;"> <?= htmlspecialchars($c['year']) ?></span>
+                    <?php endif; ?>
+                    <?php if ($c['source']==='Enrolled Student' && $c['type']): ?>
+                    <span style="color:#aaa;font-size:.7rem;"> · Sec <?= htmlspecialchars($c['type']) ?></span>
+                    <?php endif; ?>
+                    <br>
+                    <span class="match-status-pill" style="<?= $status_style ?>">
+                      <?= htmlspecialchars($c['status']) ?>
+                    </span>
+                    <?php if ($c['ref']): ?>
+                    <span style="font-size:.65rem;color:#9ca3af;margin-left:4px;">
+                      <?= htmlspecialchars($c['ref']) ?>
+                    </span>
+                    <?php endif; ?>
+                  </div>
+                </div>
+                <?php endforeach; ?>
+              </div>
+
               <?php else: ?>
-                <span class="no-conflict-badge" style="margin-top:6px;">
-                  <i class="fa-solid fa-circle-check"></i> No matches
-                </span>
+              <span class="no-conflict-badge" style="margin-top:6px;">
+                <i class="fa-solid fa-circle-check"></i> No matches
+              </span>
               <?php endif; ?>
 
               <?php if ($cs === 'Flagged' && $flag_reason): ?>

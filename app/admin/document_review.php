@@ -675,38 +675,135 @@ document.querySelectorAll('.btn-doc-rej').forEach(function(btn) {
     });
 });
 
-// ── Generate Document ─────────────────────────────────────────
+// ── Generate & View PDF ───────────────────────────────────────
 document.querySelectorAll('.btn-generate-doc').forEach(function(btn) {
     btn.addEventListener('click', function() {
         if (btn.disabled) return;
         var pid  = btn.dataset.preRegId;
         var name = btn.dataset.name;
-        showConfirm('Generate the admission document for ' + name + '?', function() {
+        showConfirm('Generate the admission PDF for ' + name + '?', function() {
             var orig = btn.innerHTML;
             btn.disabled = true;
-            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generating…';
             var fd = new FormData(); fd.set('pre_reg_id', pid);
-            fetch('../shared/generate_docx.php', { method:'POST', body:fd })
+            fetch('../shared/generate_pdf.php', { method:'POST', body:fd })
                 .then(function(r) {
                     var ct = r.headers.get('content-type') || '';
-                    if (ct.indexOf('json') !== -1) return r.json().then(function(j){ throw new Error(j.error||'Failed'); });
+                    if (ct.indexOf('json') !== -1) return r.json().then(function(j){ throw new Error(j.error||'Generation failed'); });
+                    if (!r.ok) throw new Error('Server error ' + r.status);
                     return r.blob();
                 })
                 .then(function(blob) {
                     var url = URL.createObjectURL(blob);
-                    var a   = document.createElement('a');
-                    a.href  = url; a.download = 'admission_'+name.replace(/\s+/g,'_')+'_'+pid+'.docx';
-                    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-                    URL.revokeObjectURL(url);
-                    btn.disabled = false; btn.innerHTML = orig;
+                    openPdfViewer(url, name, pid);
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="fa-solid fa-file-pdf"></i> View PDF';
+                    btn.style.background = '#16a34a';
                 })
                 .catch(function(err) {
                     showAlertModal(err.message||'Generation failed.','error','Document Error');
                     btn.disabled = false; btn.innerHTML = orig;
                 });
-        }, 'Generate Document');
+        }, 'Generate PDF');
     });
 });
+
+function openPdfViewer(blobUrl, name, pid) {
+    var modal = document.getElementById('pdfViewerModal');
+    var frame = document.getElementById('pdfViewerFrame');
+    if (!modal || !frame) return;
+    frame.src = blobUrl;
+    document.getElementById('pdfViewerTitle').textContent = 'Admission PDF — ' + name;
+    modal.classList.add('active');
+    modal.dataset.blobUrl  = blobUrl;
+    modal.dataset.fileName = 'admission_' + name.replace(/\s+/g,'_') + '_' + pid + '.pdf';
+}
+
+
+</script>
+
+<!-- ── PDF Viewer Modal ───────────────────────────────────── -->
+<div id="pdfViewerModal"
+     style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);
+            z-index:2000;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#fff;border-radius:12px;overflow:hidden;
+              width:min(960px,100%);height:min(90vh,860px);
+              display:flex;flex-direction:column;box-shadow:0 12px 48px rgba(0,0,0,.35);">
+    <!-- Modal header -->
+    <div style="background:#1a3a8c;padding:12px 20px;display:flex;align-items:center;
+                justify-content:space-between;gap:12px;flex-shrink:0;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <i class="fa-solid fa-file-pdf" style="color:#f87171;font-size:1.1rem;"></i>
+        <span id="pdfViewerTitle"
+              style="font-size:.9rem;font-weight:700;color:#fff;white-space:nowrap;
+                     overflow:hidden;text-overflow:ellipsis;max-width:580px;"></span>
+      </div>
+      <div style="display:flex;gap:8px;flex-shrink:0;">
+        <button id="pdfViewerDownload"
+                style="background:rgba(255,255,255,.18);color:#fff;border:1.5px solid rgba(255,255,255,.35);
+                       border-radius:7px;padding:6px 14px;font-size:.8rem;font-weight:600;
+                       cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-family:inherit;">
+          <i class="fa-solid fa-download"></i> Download
+        </button>
+        <button id="pdfViewerClose"
+                style="background:rgba(255,255,255,.12);color:#fff;border:1.5px solid rgba(255,255,255,.25);
+                       border-radius:7px;padding:6px 12px;font-size:.85rem;cursor:pointer;
+                       font-family:inherit;line-height:1;">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+    </div>
+    <!-- PDF iframe -->
+    <iframe id="pdfViewerFrame" src="" frameborder="0"
+            style="flex:1;width:100%;border:none;background:#525659;"></iframe>
+  </div>
+</div>
+
+<script>
+// Modal show/hide via MutationObserver (display:none blocks flex centring)
+(function() {
+    var modal = document.getElementById('pdfViewerModal');
+
+    // Toggle display flex/none when 'active' class is added/removed
+    var obs = new MutationObserver(function(muts) {
+        muts.forEach(function(m) {
+            modal.style.display = modal.classList.contains('active') ? 'flex' : 'none';
+        });
+    });
+    obs.observe(modal, { attributes: true, attributeFilter: ['class'] });
+
+    // Close button
+    document.getElementById('pdfViewerClose').addEventListener('click', function() {
+        document.getElementById('pdfViewerFrame').src = '';
+        modal.classList.remove('active');
+    });
+
+    // Download button
+    document.getElementById('pdfViewerDownload').addEventListener('click', function() {
+        var a = document.createElement('a');
+        a.href     = modal.dataset.blobUrl;
+        a.download = modal.dataset.fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+    });
+
+    // Click outside the inner panel to close
+    modal.addEventListener('click', function(e) {
+        if (e.target === modal) {
+            document.getElementById('pdfViewerFrame').src = '';
+            modal.classList.remove('active');
+        }
+    });
+
+    // Keyboard Escape to close
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape' && modal.classList.contains('active')) {
+            document.getElementById('pdfViewerFrame').src = '';
+            modal.classList.remove('active');
+        }
+    });
+})();
 </script>
 </body>
 </html>
