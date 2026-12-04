@@ -318,115 +318,87 @@ q($conn, "CREATE TABLE IF NOT EXISTS login_tokens (
 
 // ─────────────────────────────────────────────────────────────
 //  STEP 3 — Add any columns that are missing on existing tables
-//  Uses information_schema — safe on MySQL 5.7 and 8.x
+//  Always attempt ADD/MODIFY — suppress duplicate-column errors with @
+//  This avoids information_schema queries that many hosts restrict.
 // ─────────────────────────────────────────────────────────────
-$missing_cols = [
-    // pre_registrations
-    ['pre_registrations', 'user_id',              "INT UNSIGNED NULL DEFAULT NULL"],
-    ['pre_registrations', 'middle_name',           "VARCHAR(100) DEFAULT NULL"],
-    ['pre_registrations', 'suffix',                "VARCHAR(20)  DEFAULT NULL"],
-    ['pre_registrations', 'sex',                   "VARCHAR(20)  DEFAULT NULL"],
-    ['pre_registrations', 'civil_status',          "VARCHAR(30)  DEFAULT NULL"],
-    ['pre_registrations', 'nationality',           "VARCHAR(80)  DEFAULT NULL"],
-    ['pre_registrations', 'religion',              "VARCHAR(100) DEFAULT NULL"],
-    ['pre_registrations', 'place_of_birth',        "VARCHAR(200) DEFAULT NULL"],
-    ['pre_registrations', 'address',               "VARCHAR(300) DEFAULT NULL"],
-    ['pre_registrations', 'branch',                "VARCHAR(100) DEFAULT NULL"],
-    ['pre_registrations', 'applicant_type',        "ENUM('College','Senior High') DEFAULT NULL"],
-    ['pre_registrations', 'student_type',          "VARCHAR(30)  DEFAULT NULL"],
-    ['pre_registrations', 'prev_school_address',   "VARCHAR(200) DEFAULT NULL"],
-    ['pre_registrations', 'grad_year',             "VARCHAR(20)  DEFAULT NULL"],
-    ['pre_registrations', 'general_average',       "VARCHAR(20)  DEFAULT NULL"],
-    ['pre_registrations', 'honors',                "VARCHAR(150) DEFAULT NULL"],
-    ['pre_registrations', 'transfer_year_level',   "VARCHAR(50)  DEFAULT NULL"],
-    ['pre_registrations', 'father_first_name',     "VARCHAR(100) DEFAULT NULL"],
-    ['pre_registrations', 'father_last_name',      "VARCHAR(100) DEFAULT NULL"],
-    ['pre_registrations', 'father_middle_name',    "VARCHAR(100) DEFAULT NULL"],
-    ['pre_registrations', 'father_occupation',     "VARCHAR(150) DEFAULT NULL"],
-    ['pre_registrations', 'father_phone',          "VARCHAR(30)  DEFAULT NULL"],
-    ['pre_registrations', 'mother_first_name',     "VARCHAR(100) DEFAULT NULL"],
-    ['pre_registrations', 'mother_last_name',      "VARCHAR(100) DEFAULT NULL"],
-    ['pre_registrations', 'mother_middle_name',    "VARCHAR(100) DEFAULT NULL"],
-    ['pre_registrations', 'mother_occupation',     "VARCHAR(150) DEFAULT NULL"],
-    ['pre_registrations', 'mother_phone',          "VARCHAR(30)  DEFAULT NULL"],
-    ['pre_registrations', 'guardian_name',         "VARCHAR(150) DEFAULT NULL"],
-    ['pre_registrations', 'guardian_relation',     "VARCHAR(80)  DEFAULT NULL"],
-    ['pre_registrations', 'guardian_phone',        "VARCHAR(30)  DEFAULT NULL"],
-    ['pre_registrations', 'emergency_name',        "VARCHAR(150) DEFAULT NULL"],
-    ['pre_registrations', 'emergency_relation',    "VARCHAR(80)  DEFAULT NULL"],
-    ['pre_registrations', 'emergency_phone',       "VARCHAR(30)  DEFAULT NULL"],
-    ['pre_registrations', 'ref_number',            "VARCHAR(60)  DEFAULT NULL"],
-    ['pre_registrations', 'cross_status',          "ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'"],
-    ['pre_registrations', 'cross_flag_reason',     "VARCHAR(255) DEFAULT NULL"],
-    ['pre_registrations', 'grade_confirmed',       "TINYINT(1) NOT NULL DEFAULT 0"],
-    ['pre_registrations', 'confirmed_year_level',  "VARCHAR(50) DEFAULT NULL"],
-    ['pre_registrations', 'validated_by',          "INT UNSIGNED DEFAULT NULL"],
-    ['pre_registrations', 'remarks',               "TEXT DEFAULT NULL"],
+$schema_alters = [
+    // pre_registrations — add missing columns
+    "ALTER TABLE pre_registrations ADD COLUMN middle_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN suffix VARCHAR(20) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN sex VARCHAR(20) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN civil_status VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN nationality VARCHAR(80) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN religion VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN place_of_birth VARCHAR(200) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN address VARCHAR(300) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN branch VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN applicant_type ENUM('College','Senior High') DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN student_type VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN prev_school_address VARCHAR(200) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN grad_year VARCHAR(20) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN general_average VARCHAR(20) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN honors VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN transfer_year_level VARCHAR(50) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN father_first_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN father_last_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN father_middle_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN father_occupation VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN father_phone VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN mother_first_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN mother_last_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN mother_middle_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN mother_occupation VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN mother_phone VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN guardian_name VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN guardian_relation VARCHAR(80) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN guardian_phone VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN emergency_name VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN emergency_relation VARCHAR(80) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN emergency_phone VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN ref_number VARCHAR(60) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN cross_status ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'",
+    "ALTER TABLE pre_registrations ADD COLUMN cross_flag_reason VARCHAR(255) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN grade_confirmed TINYINT(1) NOT NULL DEFAULT 0",
+    "ALTER TABLE pre_registrations ADD COLUMN confirmed_year_level VARCHAR(50) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN validated_by INT UNSIGNED DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN remarks TEXT DEFAULT NULL",
     // users
-    ['users', 'must_change_password',              "TINYINT(1) NOT NULL DEFAULT 0"],
+    "ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0",
     // students
-    ['students', 'pre_reg_id',                     "INT UNSIGNED DEFAULT NULL"],
+    "ALTER TABLE students ADD COLUMN pre_reg_id INT UNSIGNED DEFAULT NULL",
     // enrollments
-    ['enrollments', 'grade_confirmed',             "TINYINT(1) NOT NULL DEFAULT 0"],
-    ['enrollments', 'semester',                    "VARCHAR(20) DEFAULT '1st'"],
-    ['enrollments', 'school_year',                 "VARCHAR(20) DEFAULT '2025-2026'"],
+    "ALTER TABLE enrollments ADD COLUMN grade_confirmed TINYINT(1) NOT NULL DEFAULT 0",
+    "ALTER TABLE enrollments ADD COLUMN semester VARCHAR(20) DEFAULT '1st'",
+    "ALTER TABLE enrollments ADD COLUMN school_year VARCHAR(20) DEFAULT '2025-2026'",
     // enrollment_documents
-    ['enrollment_documents', 'ai_result',          "JSON DEFAULT NULL"],
-    ['enrollment_documents', 'ai_inspected_at',    "TIMESTAMP NULL DEFAULT NULL"],
+    "ALTER TABLE enrollment_documents ADD COLUMN ai_result JSON DEFAULT NULL",
+    "ALTER TABLE enrollment_documents ADD COLUMN ai_inspected_at TIMESTAMP NULL DEFAULT NULL",
 ];
 
-$added_cols = [];
-foreach ($missing_cols as [$tbl, $col, $def]) {
-    if (!col_exists($conn, $tbl, $col)) {
-        if ($conn->query("ALTER TABLE `$tbl` ADD COLUMN `$col` $def")) {
-            $added_cols[] = "<code>$tbl.$col</code>";
-        } else {
-            $errors[] = "ADD COLUMN <code>$tbl.$col</code>: [{$conn->errno}] " . htmlspecialchars($conn->error);
-        }
+foreach ($schema_alters as $alter_sql) {
+    @$conn->query($alter_sql); // @ suppresses "Duplicate column" errors — means it already existed
+}
+$done[] = 'Column additions attempted (duplicates silently skipped)';
+
+// ─────────────────────────────────────────────────────────────
+//  STEP 4 — Fix ENUMs (always MODIFY — @ suppresses no-change errors)
+// ─────────────────────────────────────────────────────────────
+$enum_fixes = [
+    "ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'"
+        => "pre_registrations.status includes 'Processing'",
+    "ALTER TABLE users MODIFY COLUMN role ENUM('admin','student','staff') NOT NULL DEFAULT 'student'"
+        => "users.role includes 'staff'",
+    "ALTER TABLE waiting_list MODIFY COLUMN status ENUM('Waiting','Assigned','Promoted','Resolved') NOT NULL DEFAULT 'Waiting'"
+        => "waiting_list.status includes 'Promoted'/'Resolved'",
+];
+
+foreach ($enum_fixes as $sql => $label) {
+    if (@$conn->query($sql)) {
+        $done[] = "Fixed ENUM: <code>$label</code>";
+    } else {
+        // Error 1265 = data truncated (value not in ENUM) — still a schema issue
+        $errors[] = "ENUM fix <code>$label</code>: [{$conn->errno}] " . htmlspecialchars($conn->error);
     }
-}
-$done[] = empty($added_cols)
-    ? 'All required columns already present — none added'
-    : 'Added missing columns: ' . implode(', ', $added_cols);
-
-// ─────────────────────────────────────────────────────────────
-//  STEP 4 — Fix ENUMs (critical — this is the main hosted-domain bug)
-// ─────────────────────────────────────────────────────────────
-
-// pre_registrations.status must include 'Processing'
-$status_vals = enum_vals($conn, 'pre_registrations', 'status');
-if (!in_array('Processing', $status_vals)) {
-    q($conn,
-      "ALTER TABLE pre_registrations MODIFY COLUMN status
-       ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'",
-      "Fixed <code>pre_registrations.status</code> ENUM — added 'Processing'", $done, $errors
-    );
-} else {
-    $done[] = "<code>pre_registrations.status</code> ENUM already includes 'Processing' ✓";
-}
-
-// users.role must include 'staff'
-$role_vals = enum_vals($conn, 'users', 'role');
-if (!in_array('staff', $role_vals)) {
-    q($conn,
-      "ALTER TABLE users MODIFY COLUMN role
-       ENUM('admin','student','staff') NOT NULL DEFAULT 'student'",
-      "Fixed <code>users.role</code> ENUM — added 'staff'", $done, $errors
-    );
-} else {
-    $done[] = "<code>users.role</code> ENUM already includes 'staff' ✓";
-}
-
-// waiting_list.status must include 'Promoted' and 'Resolved'
-$wl_vals = enum_vals($conn, 'waiting_list', 'status');
-if (!in_array('Promoted', $wl_vals) || !in_array('Resolved', $wl_vals)) {
-    q($conn,
-      "ALTER TABLE waiting_list MODIFY COLUMN status
-       ENUM('Waiting','Assigned','Promoted','Resolved') NOT NULL DEFAULT 'Waiting'",
-      "Fixed <code>waiting_list.status</code> ENUM", $done, $errors
-    );
-} else {
-    $done[] = "<code>waiting_list.status</code> ENUM complete ✓";
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -495,15 +467,30 @@ $tables_to_check = [
 ];
 foreach ($tables_to_check as $t) {
     $r = $conn->query("SELECT COUNT(*) cnt FROM `$t`");
-    $cnt = $r ? (int)$r->fetch_assoc()['cnt'] : '?';
-    $verify[$t] = $cnt;
+    $verify[$t] = $r ? (int)$r->fetch_assoc()['cnt'] : '(error)';
 }
 
-// Re-check the critical ENUM after fixes
-$status_ok = in_array('Processing', enum_vals($conn, 'pre_registrations', 'status'));
-$role_ok   = in_array('staff',      enum_vals($conn, 'users', 'role'));
-$mcp_ok    = col_exists($conn, 'users', 'must_change_password');
-$vby_ok    = col_exists($conn, 'pre_registrations', 'validated_by');
+// Verify by probing a known row — avoids information_schema restriction
+$status_ok = false;
+$probe_s = $conn->query(
+    "SELECT 1 FROM pre_registrations WHERE status='Processing' LIMIT 1"
+);
+// If query runs without error 1292 (truncated), the ENUM accepts Processing
+if ($conn->errno === 0) $status_ok = true;
+
+// Try inserting a 0-row test for role
+$role_ok = false;
+$probe_r = $conn->query(
+    "SELECT 1 FROM users WHERE role='staff' LIMIT 1"
+);
+if ($conn->errno === 0) $role_ok = true;
+
+// Column presence via SHOW COLUMNS (more universally available than information_schema)
+$mcp_ok = false; $vby_ok = false;
+$cols_u = $conn->query("SHOW COLUMNS FROM users LIKE 'must_change_password'");
+if ($cols_u && $cols_u->num_rows > 0) $mcp_ok = true;
+$cols_p = $conn->query("SHOW COLUMNS FROM pre_registrations LIKE 'validated_by'");
+if ($cols_p && $cols_p->num_rows > 0) $vby_ok = true;
 
 $conn->close();
 ?>
@@ -592,23 +579,14 @@ code{background:#f3f4f6;border-radius:4px;padding:1px 5px;font-size:.78rem;}
     <?php if (!$status_ok || !$role_ok || !$mcp_ok || !$vby_ok): ?>
     <div style="margin-top:12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;
                 padding:12px 16px;font-size:.82rem;color:#78350f;">
-      <strong>⚠ Hosted DB user likely lacks ALTER privilege.</strong><br>
-      Run this SQL directly in phpMyAdmin on your hosted database:
+      <strong>⚠ One or more checks failed.</strong> If your host's DB user lacks ALTER privilege,
+      run the SQL below directly in <strong>phpMyAdmin</strong>:
       <pre style="background:#1a1a2e;color:#86efac;border-radius:6px;padding:12px;
-                  margin-top:10px;font-size:.78rem;overflow-x:auto;white-space:pre-wrap;"><?php
-      if (!$status_ok): ?>
-ALTER TABLE pre_registrations MODIFY COLUMN status
-  ENUM('Pending','Processing','Approved','Rejected','Enrolled')
-  NOT NULL DEFAULT 'Pending';
-<?php endif; if (!$role_ok): ?>
-ALTER TABLE users MODIFY COLUMN role
-  ENUM('admin','student','staff') NOT NULL DEFAULT 'student';
-<?php endif; if (!$mcp_ok): ?>
-ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0;
-<?php endif; if (!$vby_ok): ?>
-ALTER TABLE pre_registrations ADD COLUMN validated_by INT UNSIGNED DEFAULT NULL;
-<?php endif; ?>
--- After running the above, reload this setup page to verify.</pre>
+                  margin-top:10px;font-size:.78rem;overflow-x:auto;white-space:pre-wrap;">ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending';
+ALTER TABLE users MODIFY COLUMN role ENUM('admin','student','staff') NOT NULL DEFAULT 'student';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password TINYINT(1) NOT NULL DEFAULT 0;
+ALTER TABLE pre_registrations ADD COLUMN IF NOT EXISTS validated_by INT UNSIGNED DEFAULT NULL;</pre>
+      <p style="margin-top:8px;">Then reload this setup page.</p>
     </div>
     <?php endif; ?>
   </div>

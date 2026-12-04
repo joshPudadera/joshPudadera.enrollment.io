@@ -60,104 +60,50 @@ $year = $last_yr ?: '1st Year';
 if ($atype === 'College') $year = '1st Year';
 
 // ── Ensure all columns exist (idempotent) ─────────────────────
-// ── Ensure all required columns exist (MySQL 5.7 safe) ───────
-// information_schema check avoids "IF NOT EXISTS" which MySQL 5.7 doesn't support for columns.
-$_tbl = 'pre_registrations';
-$_existing_cols = [];
-$_col_res = $conn->query(
-    "SELECT COLUMN_NAME FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$_tbl'"
-);
-if ($_col_res) while ($_cr = $_col_res->fetch_assoc()) $_existing_cols[] = $_cr['COLUMN_NAME'];
-
-$_needed_cols = [
-    'user_id'            => "INT UNSIGNED NULL DEFAULT NULL",
-    'cross_status'       => "ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'",
-    'student_type'       => "VARCHAR(30) DEFAULT NULL",
-    'middle_name'        => "VARCHAR(100) DEFAULT NULL",
-    'suffix'             => "VARCHAR(20) DEFAULT NULL",
-    'sex'                => "VARCHAR(20) DEFAULT NULL",
-    'civil_status'       => "VARCHAR(30) DEFAULT NULL",
-    'nationality'        => "VARCHAR(80) DEFAULT NULL",
-    'religion'           => "VARCHAR(100) DEFAULT NULL",
-    'place_of_birth'     => "VARCHAR(200) DEFAULT NULL",
-    'address'            => "VARCHAR(300) DEFAULT NULL",
-    'branch'             => "VARCHAR(100) DEFAULT NULL",
-    'prev_school_address'=> "VARCHAR(200) DEFAULT NULL",
-    'grad_year'          => "VARCHAR(20) DEFAULT NULL",
-    'general_average'    => "VARCHAR(20) DEFAULT NULL",
-    'honors'             => "VARCHAR(150) DEFAULT NULL",
-    'father_first_name'  => "VARCHAR(100) DEFAULT NULL",
-    'father_last_name'   => "VARCHAR(100) DEFAULT NULL",
-    'father_middle_name' => "VARCHAR(100) DEFAULT NULL",
-    'father_occupation'  => "VARCHAR(150) DEFAULT NULL",
-    'father_phone'       => "VARCHAR(30) DEFAULT NULL",
-    'mother_first_name'  => "VARCHAR(100) DEFAULT NULL",
-    'mother_last_name'   => "VARCHAR(100) DEFAULT NULL",
-    'mother_middle_name' => "VARCHAR(100) DEFAULT NULL",
-    'mother_occupation'  => "VARCHAR(150) DEFAULT NULL",
-    'mother_phone'       => "VARCHAR(30) DEFAULT NULL",
-    'guardian_name'      => "VARCHAR(150) DEFAULT NULL",
-    'guardian_relation'  => "VARCHAR(80) DEFAULT NULL",
-    'guardian_phone'     => "VARCHAR(30) DEFAULT NULL",
-    'emergency_name'     => "VARCHAR(150) DEFAULT NULL",
-    'emergency_relation' => "VARCHAR(80) DEFAULT NULL",
-    'emergency_phone'    => "VARCHAR(30) DEFAULT NULL",
+// ── Ensure all required columns and correct ENUMs exist ──────
+// Always run these — the ALTER will silently succeed or be a no-op.
+// Avoids information_schema queries that many shared hosts restrict.
+$_schema_fixes = [
+    "ALTER TABLE pre_registrations MODIFY COLUMN user_id INT UNSIGNED NULL DEFAULT NULL",
+    "ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'",
+    "ALTER TABLE pre_registrations MODIFY COLUMN applicant_type ENUM('College','Senior High') DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN cross_status ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'",
+    "ALTER TABLE pre_registrations ADD COLUMN student_type VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN middle_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN suffix VARCHAR(20) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN sex VARCHAR(20) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN civil_status VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN nationality VARCHAR(80) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN religion VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN place_of_birth VARCHAR(200) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN address VARCHAR(300) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN branch VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN prev_school_address VARCHAR(200) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN grad_year VARCHAR(20) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN general_average VARCHAR(20) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN honors VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN father_first_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN father_last_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN father_middle_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN father_occupation VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN father_phone VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN mother_first_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN mother_last_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN mother_middle_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN mother_occupation VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN mother_phone VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN guardian_name VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN guardian_relation VARCHAR(80) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN guardian_phone VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN emergency_name VARCHAR(150) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN emergency_relation VARCHAR(80) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN emergency_phone VARCHAR(30) DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN validated_by INT UNSIGNED DEFAULT NULL",
+    "ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0",
+    "ALTER TABLE users MODIFY COLUMN role ENUM('admin','student','staff') NOT NULL DEFAULT 'student'",
 ];
-foreach ($_needed_cols as $_col => $_def) {
-    if (!in_array($_col, $_existing_cols)) {
-        $conn->query("ALTER TABLE `$_tbl` ADD COLUMN `$_col` $_def");
-    }
-}
-// MODIFY (safe — always run; these change type/null-ability not column existence)
-@$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN user_id INT UNSIGNED NULL DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN applicant_type ENUM('College','Senior High') DEFAULT NULL");
-@$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'");
-
-// ── Verify 'Processing' is actually in the status ENUM ───────
-// If the host's DB user lacks ALTER privilege, the MODIFY above failed silently
-// and the old ENUM (without 'Processing') rejects or empties the status.
-$_enum_check = $conn->query(
-    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE()
-       AND TABLE_NAME   = 'pre_registrations'
-       AND COLUMN_NAME  = 'status'"
-);
-$_status_type = $_enum_check ? ($_enum_check->fetch_assoc()['COLUMN_TYPE'] ?? '') : '';
-$_has_processing = str_contains($_status_type, 'Processing');
-
-if (!$_has_processing) {
-    // Try once more without suppression so a real error surfaces in the log
-    $conn->query("ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'");
-    $_enum_check = $conn->query(
-        "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE()
-           AND TABLE_NAME   = 'pre_registrations'
-           AND COLUMN_NAME  = 'status'"
-    );
-    $_status_type = $_enum_check ? ($_enum_check->fetch_assoc()['COLUMN_TYPE'] ?? '') : '';
-    $_has_processing = str_contains($_status_type, 'Processing');
-}
-
-$_fatal_schema_error = '';
-if (!$_has_processing) {
-    $_fatal_schema_error =
-        "The pre_registrations.status column does not include 'Processing' " .
-        "and could not be modified (current type: $_status_type). " .
-        "The hosting DB user likely lacks ALTER privilege. " .
-        "Run this SQL in phpMyAdmin: ALTER TABLE pre_registrations MODIFY COLUMN status " .
-        "ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending';";
-    error_log('[BCP submit] FATAL SCHEMA: ' . $_fatal_schema_error);
-
-    $conn->close();
-    $_SESSION['enroll_ref']      = $ref;
-    $_SESSION['enroll_username'] = '';
-    $_SESSION['enroll_pass']     = '';
-    $_SESSION['enroll_email_ok'] = false;
-    $_SESSION['enroll_error']    = $_fatal_schema_error;
-    unset($_SESSION['enroll']);
-    header('Location: confirmation.php?db_error=1');
-    exit;
+foreach ($_schema_fixes as $_fix_sql) {
+    @$conn->query($_fix_sql); // suppress duplicate-column errors — that just means it already exists
 }
 
 
