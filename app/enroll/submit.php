@@ -143,24 +143,34 @@ if ($uid !== null) {
 }
 
 $stmt = $conn->prepare("INSERT INTO pre_registrations ($cols) VALUES ($vals)");
-$stmt->bind_param($types, ...$params);
-if (!$stmt->execute()) {
-    error_log('pre_registrations insert failed: ' . $stmt->error . ' | SQL error: ' . $conn->error);
-}
-$new_pre_reg_id = (int)$conn->insert_id;
-$stmt->close();
-
-if (!$new_pre_reg_id) {
-    // Critical: without a pre_reg row, nothing else in the pipeline can happen.
-    // Log it clearly so the host's error_log shows why.
-    $_fatal_db_error = $conn->error;
-    error_log('[BCP submit] CRITICAL: pre_registrations insert produced no ID. MySQL said: ' . $_fatal_db_error);
+if (!$stmt) {
+    // prepare() itself failed — column name mismatch, syntax error, etc.
+    $_prepare_error = $conn->error;
+    error_log('[BCP submit] prepare() failed: ' . $_prepare_error);
     $conn->close();
     $_SESSION['enroll_ref']      = $ref;
     $_SESSION['enroll_username'] = '';
     $_SESSION['enroll_pass']     = '';
     $_SESSION['enroll_email_ok'] = false;
-    $_SESSION['enroll_error']    = 'Application record could not be saved: ' . $_fatal_db_error;
+    $_SESSION['enroll_error']    = 'DB prepare failed: ' . $_prepare_error;
+    unset($_SESSION['enroll']);
+    header('Location: confirmation.php?db_error=1');
+    exit;
+}
+$stmt->bind_param($types, ...$params);
+$_insert_ok = $stmt->execute();
+$_insert_error = $stmt->error; // capture BEFORE close()
+$new_pre_reg_id = (int)$conn->insert_id;
+$stmt->close();
+
+if (!$_insert_ok || !$new_pre_reg_id) {
+    error_log('[BCP submit] INSERT failed: ' . $_insert_error);
+    $conn->close();
+    $_SESSION['enroll_ref']      = $ref;
+    $_SESSION['enroll_username'] = '';
+    $_SESSION['enroll_pass']     = '';
+    $_SESSION['enroll_email_ok'] = false;
+    $_SESSION['enroll_error']    = 'DB insert failed: ' . $_insert_error;
     unset($_SESSION['enroll']);
     header('Location: confirmation.php?db_error=1');
     exit;
