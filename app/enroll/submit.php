@@ -114,6 +114,53 @@ foreach ($_needed_cols as $_col => $_def) {
 @$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN applicant_type ENUM('College','Senior High') DEFAULT NULL");
 @$conn->query("ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'");
 
+// ── Verify 'Processing' is actually in the status ENUM ───────
+// If the host's DB user lacks ALTER privilege, the MODIFY above failed silently
+// and the old ENUM (without 'Processing') rejects or empties the status.
+$_enum_check = $conn->query(
+    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME   = 'pre_registrations'
+       AND COLUMN_NAME  = 'status'"
+);
+$_status_type = $_enum_check ? ($_enum_check->fetch_assoc()['COLUMN_TYPE'] ?? '') : '';
+$_has_processing = str_contains($_status_type, 'Processing');
+
+if (!$_has_processing) {
+    // Try once more without suppression so a real error surfaces in the log
+    $conn->query("ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'");
+    $_enum_check = $conn->query(
+        "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME   = 'pre_registrations'
+           AND COLUMN_NAME  = 'status'"
+    );
+    $_status_type = $_enum_check ? ($_enum_check->fetch_assoc()['COLUMN_TYPE'] ?? '') : '';
+    $_has_processing = str_contains($_status_type, 'Processing');
+}
+
+$_fatal_schema_error = '';
+if (!$_has_processing) {
+    $_fatal_schema_error =
+        "The pre_registrations.status column does not include 'Processing' " .
+        "and could not be modified (current type: $_status_type). " .
+        "The hosting DB user likely lacks ALTER privilege. " .
+        "Run this SQL in phpMyAdmin: ALTER TABLE pre_registrations MODIFY COLUMN status " .
+        "ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending';";
+    error_log('[BCP submit] FATAL SCHEMA: ' . $_fatal_schema_error);
+
+    $conn->close();
+    $_SESSION['enroll_ref']      = $ref;
+    $_SESSION['enroll_username'] = '';
+    $_SESSION['enroll_pass']     = '';
+    $_SESSION['enroll_email_ok'] = false;
+    $_SESSION['enroll_error']    = $_fatal_schema_error;
+    unset($_SESSION['enroll']);
+    header('Location: confirmation.php?db_error=1');
+    exit;
+}
+
+
 $uid = $user_id > 0 ? (int)$user_id : null;
 
 // ── INSERT ────────────────────────────────────────────────────

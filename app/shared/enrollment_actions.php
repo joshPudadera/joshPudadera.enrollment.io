@@ -236,7 +236,9 @@ case 'validate_application': {
     $enr_upd->bind_param('ii', $user_id, $pre_reg_id);
     $enr_upd->execute(); $enr_upd->close();
 
-    // ── Retrieve existing credentials from users table ────────
+    // ── Check whether the student already has an account ────────
+    // The account is created at SUBMISSION time (submit.php).
+    // Validation only creates one here as a FALLBACK if that failed.
     $linked_uid = (int)($applicant['user_id'] ?? 0);
     $username   = '';
     if ($linked_uid > 0) {
@@ -245,14 +247,86 @@ case 'validate_application': {
         $ur = $uc->get_result()->fetch_assoc(); $uc->close();
         $username = $ur['username'] ?? '';
     }
-    // Rebuild temp password (deterministic — same formula as submit.php)
-    $last_clean = preg_replace('/[^A-Za-z]/', '', $last);
-    $last2      = strtoupper(substr($last_clean, -2, 2));
-    $temp_pass  = '#' . $last2 . '8080';
 
+    // Fallback lookup: account exists but user_id was never linked
+    if ($username === '') {
+        $ec2 = $conn->prepare("SELECT id, username FROM users WHERE email=? AND role='student' LIMIT 1");
+        $ec2->bind_param('s', $email); $ec2->execute();
+        $eu2 = $ec2->get_result()->fetch_assoc(); $ec2->close();
+        if ($eu2) {
+            $username   = $eu2['username'];
+            $linked_uid = (int)$eu2['id'];
+            $lk = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
+            $lk->bind_param('ii', $linked_uid, $pre_reg_id);
+            $lk->execute(); $lk->close();
+        }
+    }
+
+    $created_now = false;
+    $temp_pass   = '';
+
+    if ($username === '') {
+        // ── FALLBACK: create the account now ───────────────────
+        $last_clean = preg_replace('/[^A-Za-z]/', '', $last);
+        $last2      = strtoupper(substr($last_clean, -2, 2));
+        $temp_pass  = '#' . $last2 . '8080';
+        $hash       = password_hash($temp_pass, PASSWORD_DEFAULT);
+
+        $year2     = date('y');
+        $seq       = str_pad($pre_reg_id, 7, '0', STR_PAD_LEFT);
+        $base_user = strtolower(substr($first, 0, 1)) . preg_replace('/[^A-Za-z]/', '', $last);
+        $username  = $base_user . '#' . $year2 . $seq;
+
+        // Unique-ify username if taken
+        $uq = $conn->prepare('SELECT id FROM users WHERE username=? LIMIT 1');
+        $uq->bind_param('s', $username); $uq->execute();
+        if ($uq->get_result()->num_rows > 0) $username .= '_' . $pre_reg_id;
+        $uq->close();
+
+        // Email collision handling
+        $use_email = $email;
+        $ec3 = $conn->prepare('SELECT id, role FROM users WHERE email=? LIMIT 1');
+        $ec3->bind_param('s', $email); $ec3->execute();
+        $eu3 = $ec3->get_result()->fetch_assoc(); $ec3->close();
+        if ($eu3 && $eu3['role'] === 'admin') {
+            $use_email = 'stu' . $pre_reg_id . '.' . $email;
+        }
+
+        // Adaptive must_change_password (host may deny ALTER)
+        $mcp_chk = $conn->query(
+            "SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='must_change_password'"
+        );
+        $has_mcp = $mcp_chk && (int)$mcp_chk->fetch_assoc()['cnt'] > 0;
+
+        if ($has_mcp) {
+            $ins = $conn->prepare("INSERT INTO users (username,email,first_name,last_name,password_hash,role,must_change_password) VALUES (?,?,?,?,?,'student',1)");
+        } else {
+            $ins = $conn->prepare("INSERT INTO users (username,email,first_name,last_name,password_hash,role) VALUES (?,?,?,?,?,'student')");
+        }
+        if ($ins) {
+            $ins->bind_param('sssss', $username, $use_email, $first, $last, $hash);
+            if ($ins->execute()) {
+                $new_uid = (int)$conn->insert_id;
+                $ins->close();
+                $lk2 = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
+                $lk2->bind_param('ii', $new_uid, $pre_reg_id);
+                $lk2->execute(); $lk2->close();
+                $linked_uid  = $new_uid;
+                $created_now = true;
+            } else {
+                $ins_err = $ins->error;
+                $ins->close();
+                respond(false, 'Account fallback creation failed: ' . $ins_err);
+            }
+        } else {
+            respond(false, 'Account fallback prepare failed: ' . $conn->error);
+        }
+    }
+
+    // ── Send validation email ─────────────────────────────────
     require_once __DIR__ . '/mailer.php';
 
-    // ── Resolve APP_URL ───────────────────────────────────────
     $_app_url = '';
     $_env_file = __DIR__ . '/../.env';
     if (file_exists($_env_file)) {
@@ -272,13 +346,16 @@ case 'validate_application': {
     }
 
     $sc = preg_replace('/Bachelor of Science in /i', 'BS ', $course);
-    $cred_block = $username
-        ? "<p style='color:#333;font-size:14px;line-height:1.7;'>
+
+    // Credentials block only when the account was created just now
+    $cred_block = '';
+    if ($created_now) {
+        $cred_block = "<p style='color:#333;font-size:14px;line-height:1.7;'>
              <strong>Username:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>$username</code><br>
              <strong>Temporary Password:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>$temp_pass</code>
            </p>
-           <p style='color:#333;font-size:14px;line-height:1.7;'>If you have already changed your password, use that to log in.</p>"
-        : '';
+           <p style='color:#333;font-size:14px;line-height:1.7;'>You will be asked to change this password on first login.</p>";
+    }
 
     $body = email_template(
         'Your Application Has Been Validated!',
@@ -288,8 +365,7 @@ case 'validate_application': {
            <strong style='color:#16a34a;'>validated and approved</strong> by the registrar.
          </p>
          <p style='color:#333;font-size:14px;line-height:1.7;'>
-           Your application is now being processed for grade assignment and section placement.
-           Your official Student ID will be issued once the process is complete.
+           Your application is now being processed for ID generation, grade assignment and section placement.
          </p>
          $cred_block",
         rtrim($_app_url, '/') . '/student_dashboard/enrollment.php', 'View My Enrollment →'
@@ -306,95 +382,21 @@ case 'validate_application': {
     }
 
     log_action($conn, 'application_validated',
-        "Application validated — status set to Approved. Email sent: " . ($email_sent ? 'yes' : 'no'),
+        "Application validated — status set to Approved." .
+        ($created_now ? ' Account created as fallback at validation.' : ' Account already existed (created at submission).') .
+        " Email sent: " . ($email_sent ? 'yes' : 'no'),
         'pre_registration', $pre_reg_id, "$first $last"
     );
+
     respond(true, 'Application Validated.', [
-        'username'     => $username,
-        'temp_pass'    => $temp_pass,
-        'student_name' => "$first $last",
-        'email_sent'   => $email_sent,
-        'email_to'     => $email,
-        'email_error'  => $email_error,
-    ]);
-
-    // ── Fetch ID and section for the enrollment-complete email ─
-    $enr_info = $conn->query("SELECT id_number, section, year_level FROM enrollments WHERE pre_reg_id=$pre_reg_id LIMIT 1");
-    $enr_row  = $enr_info ? $enr_info->fetch_assoc() : [];
-    $id_number  = $enr_row['id_number']  ?? '—';
-    $section    = $enr_row['section']    ?? '—';
-    $year_level = $enr_row['year_level'] ?? $applicant['year_level'] ?? '—';
-
-    require_once __DIR__ . '/mailer.php';
-
-    // ── Resolve APP_URL ───────────────────────────────────────
-    $_app_url = '';
-    $_env_file = __DIR__ . '/../.env';
-    if (file_exists($_env_file)) {
-        foreach (file($_env_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $_ln) {
-            $_ln = trim($_ln);
-            if ($_ln === '' || $_ln[0] === '#') continue;
-            if (str_starts_with($_ln, 'APP_URL=')) { $_app_url = trim(substr($_ln, 8)); break; }
-        }
-    }
-    if (!$_app_url) {
-        $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-        if (!empty($_SERVER['HTTP_X_FORWARDED_PROTO'])) $proto = strtolower(trim(explode(',', $_SERVER['HTTP_X_FORWARDED_PROTO'])[0]));
-        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-        $app_root = dirname(dirname($_SERVER['SCRIPT_NAME'] ?? '/shared/enrollment_actions.php'));
-        $app_root = ($app_root === '/' || $app_root === '\\') ? '' : $app_root;
-        $_app_url = "$proto://$host$app_root";
-    }
-
-    $sc   = preg_replace('/Bachelor of Science in /i', 'BS ', $course);
-    $cred_block = $username
-        ? "<p style='color:#333;font-size:14px;line-height:1.7;'>
-             <strong>Username:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>$username</code><br>
-             <strong>Temporary Password:</strong> <code style='background:#f3f4f6;padding:2px 6px;border-radius:4px;'>$temp_pass</code>
-           </p>
-           <p style='color:#333;font-size:14px;line-height:1.7;'>If you have already changed your password, use that password to log in.</p>"
-        : '';
-
-    $body = email_template(
-        'You Are Now Enrolled at BCP!',
-        "<p style='color:#333;font-size:14px;line-height:1.7;'>Dear <strong>$first $last</strong>,</p>
-         <p style='color:#333;font-size:14px;line-height:1.7;'>
-           Congratulations! Your enrollment for <strong>$sc</strong> has been
-           <strong style='color:#16a34a;'>fully approved</strong>.
-         </p>
-         <table style='font-size:14px;border-collapse:collapse;margin:16px 0;'>
-           <tr><td style='padding:4px 12px 4px 0;color:#888;'>Student ID:</td><td><strong>$id_number</strong></td></tr>
-           <tr><td style='padding:4px 12px 4px 0;color:#888;'>Year Level:</td><td>$year_level</td></tr>
-           <tr><td style='padding:4px 12px 4px 0;color:#888;'>Section:</td><td>$section</td></tr>
-         </table>
-         $cred_block",
-        rtrim($_app_url, '/') . '/auth/signin.php', 'Sign In to Student Portal →'
-    );
-
-    $email_sent  = false;
-    $email_error = '';
-    try {
-        send_email($email, 'Your BCP Enrollment is Complete', $body);
-        $email_sent = true;
-    } catch (Throwable $e) {
-        $email_error = $e->getMessage();
-        error_log('[BCP Mailer] Failed to send enrollment email to ' . $email . ': ' . $email_error);
-    }
-
-    log_action($conn, 'application_approved',
-        "Enrollment validated. Student ID: $id_number. Section: $section. Email sent: " . ($email_sent ? 'yes' : 'no'),
-        'pre_registration', $pre_reg_id, "$first $last"
-    );
-    respond(true, 'Application Approved.', [
-        'username'     => $username,
-        'temp_pass'    => $temp_pass,
-        'student_name' => "$first $last",
-        'id_number'    => $id_number,
-        'section'      => $section,
-        'year_level'   => $year_level,
-        'email_sent'   => $email_sent,
-        'email_to'     => $email,
-        'email_error'  => $email_error,
+        'username'      => $username,
+        'temp_pass'     => $temp_pass,
+        'created_now'   => $created_now,      // true only when validation had to create the account
+        'account_exists'=> $username !== '',
+        'student_name'  => "$first $last",
+        'email_sent'    => $email_sent,
+        'email_to'      => $email,
+        'email_error'   => $email_error,
     ]);
 }
 

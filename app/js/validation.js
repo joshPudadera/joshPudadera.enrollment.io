@@ -117,11 +117,21 @@
             btn.disabled    = true;
             btn.textContent = 'Processing...';
 
+            var submitStatus = document.getElementById('valStatus').value;
+
             var fd = new FormData();
             fd.set('action',     'validate_application');
             fd.set('pre_reg_id', document.getElementById('valPreRegId').value);
-            fd.set('status',     document.getElementById('valStatus').value);
+            fd.set('status',     submitStatus);
             fd.set('remarks',    document.getElementById('valRemarks').value);
+
+            // Reload the table after the alert modal is dismissed
+            function reloadWhenAlertClosed() {
+                var okBtn = document.querySelector('#alertModalOverlay [data-close="alertModalOverlay"]');
+                if (okBtn) {
+                    okBtn.addEventListener('click', function () { location.reload(); }, { once: true });
+                }
+            }
 
             fetch(API, { method: 'POST', body: fd })
                 .then(function (r) { return r.text(); })
@@ -142,31 +152,56 @@
                     btn.textContent = 'Confirm';
 
                     if (data.success) {
-                        // ── Show credentials modal (username + temp password) ──
-                        var userEl   = document.getElementById('loginLinkUsername');
-                        var passEl   = document.getElementById('loginLinkTempPass');
-                        var bannerEl = document.getElementById('emailStatusBanner');
+                        if (submitStatus === 'Rejected') {
+                            // Rejection — no credentials, just confirm + refresh
+                            showAlertModal('Application rejected.', 'warning');
+                            reloadWhenAlertClosed();
+                        } else if (data.created_now) {
+                            // ── Account had to be created here (submission-time
+                            //    creation failed) — show credentials modal ──
+                            var userEl   = document.getElementById('loginLinkUsername');
+                            var passEl   = document.getElementById('loginLinkTempPass');
+                            var bannerEl = document.getElementById('emailStatusBanner');
 
-                        if (userEl) userEl.textContent = data.username || '';
-                        if (passEl) passEl.textContent = data.temp_pass || '';
+                            if (userEl) userEl.textContent = data.username || '';
+                            if (passEl) passEl.textContent = data.temp_pass || '';
 
-                        // Email delivery banner
-                        if (bannerEl) {
-                            if (data.email_sent) {
-                                bannerEl.style.cssText = 'display:block;margin-bottom:14px;border-radius:8px;padding:10px 14px;font-size:.82rem;background:#f0fdf4;border:1px solid #86efac;color:#166534;';
-                                bannerEl.innerHTML = '<i class="fa-solid fa-envelope-circle-check"></i> '
-                                    + 'Credentials emailed to <strong>' + escapeHtml(data.email_to || '') + '</strong>';
-                            } else {
-                                bannerEl.style.cssText = 'display:block;margin-bottom:14px;border-radius:8px;padding:10px 14px;font-size:.82rem;background:#fff7ed;border:1px solid #fcd34d;color:#92400e;';
-                                bannerEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> '
-                                    + 'Email could not be sent — share credentials below manually.'
-                                    + (data.send_error || data.email_error
-                                        ? '<div style="margin-top:5px;font-size:.72rem;opacity:.8;">' + escapeHtml(data.send_error || data.email_error) + '</div>'
-                                        : '');
+                            if (bannerEl) {
+                                if (data.email_sent) {
+                                    bannerEl.style.cssText = 'display:block;margin-bottom:14px;border-radius:8px;padding:10px 14px;font-size:.82rem;background:#f0fdf4;border:1px solid #86efac;color:#166534;';
+                                    bannerEl.innerHTML = '<i class="fa-solid fa-envelope-circle-check"></i> '
+                                        + 'Credentials emailed to <strong>' + escapeHtml(data.email_to || '') + '</strong>';
+                                } else {
+                                    bannerEl.style.cssText = 'display:block;margin-bottom:14px;border-radius:8px;padding:10px 14px;font-size:.82rem;background:#fff7ed;border:1px solid #fcd34d;color:#92400e;';
+                                    bannerEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> '
+                                        + 'Email could not be sent — share credentials below manually.'
+                                        + (data.send_error || data.email_error
+                                            ? '<div style="margin-top:5px;font-size:.72rem;opacity:.8;">' + escapeHtml(data.send_error || data.email_error) + '</div>'
+                                            : '');
+                                }
                             }
-                        }
 
-                        openModal('loginLinkModal');
+                            openModal('loginLinkModal');
+                        } else if (data.account_exists) {
+                            // ── Account was already created at submission —
+                            //    no credentials to show ──
+                            showAlertModal(
+                                'Application validated.\n\n' +
+                                (data.student_name || 'The student') +
+                                ' already has a portal account (created at submission). ' +
+                                'No new credentials were issued.',
+                                'success'
+                            );
+                            reloadWhenAlertClosed();
+                        } else {
+                            // Neither exists nor created — shouldn't happen, but report
+                            showAlertModal(
+                                'Application validated, but the student has no portal account ' +
+                                'and one could not be created. Please check the error log.',
+                                'warning'
+                            );
+                            reloadWhenAlertClosed();
+                        }
                     } else {
                         showAlertModal(data.message, 'error');
                     }
