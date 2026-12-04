@@ -160,13 +160,14 @@ $stmt->close();
 if (!$new_pre_reg_id) {
     // Critical: without a pre_reg row, nothing else in the pipeline can happen.
     // Log it clearly so the host's error_log shows why.
-    error_log('[BCP submit] CRITICAL: pre_registrations insert produced no ID. MySQL said: ' . $conn->error);
+    $_fatal_db_error = $conn->error;
+    error_log('[BCP submit] CRITICAL: pre_registrations insert produced no ID. MySQL said: ' . $_fatal_db_error);
     $conn->close();
     $_SESSION['enroll_ref']      = $ref;
     $_SESSION['enroll_username'] = '';
     $_SESSION['enroll_pass']     = '';
     $_SESSION['enroll_email_ok'] = false;
-    $_SESSION['enroll_db_error'] = true;
+    $_SESSION['enroll_error']    = 'Application record could not be saved: ' . $_fatal_db_error;
     unset($_SESSION['enroll']);
     header('Location: confirmation.php?db_error=1');
     exit;
@@ -209,17 +210,27 @@ if ($new_pre_reg_id) {
 $_cred_username  = '';
 $_cred_pass      = '';
 $_cred_email_ok  = false;
+$_cred_error     = '';
 
 if ($new_pre_reg_id) {
-    // Ensure must_change_password column exists (MySQL 5.7 safe — no IF NOT EXISTS for columns)
+    // ── Detect must_change_password column (some hosts deny ALTER) ──
     $col_check = $conn->query(
         "SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
          WHERE TABLE_SCHEMA = DATABASE()
            AND TABLE_NAME   = 'users'
            AND COLUMN_NAME  = 'must_change_password'"
     );
-    if ($col_check && (int)$col_check->fetch_assoc()['cnt'] === 0) {
-        $conn->query("ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0");
+    $_has_mcp = $col_check && (int)$col_check->fetch_assoc()['cnt'] > 0;
+    if (!$_has_mcp) {
+        // Try to add it — may fail if the DB user lacks ALTER privilege
+        @$conn->query("ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0");
+        $col_check = $conn->query(
+            "SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE()
+               AND TABLE_NAME   = 'users'
+               AND COLUMN_NAME  = 'must_change_password'"
+        );
+        $_has_mcp = $col_check && (int)$col_check->fetch_assoc()['cnt'] > 0;
     }
 
     // Build username:  fLast#YY0000001
@@ -271,19 +282,37 @@ if ($new_pre_reg_id) {
         }
         $ucheck->close();
 
-        $ins = $conn->prepare("INSERT INTO users (username,email,first_name,last_name,password_hash,role,must_change_password) VALUES (?,?,?,?,?,'student',1)");
-        $ins->bind_param('sssss', $_username, $_use_email, $first, $last, $_hash);
-        if ($ins->execute()) {
-            $_new_uid = (int)$conn->insert_id;
-            $ins->close();
-            $ulk = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
-            $ulk->bind_param('ii', $_new_uid, $new_pre_reg_id);
-            $ulk->execute(); $ulk->close();
-            $_cred_username = $_username;
-            $_cred_pass     = $_temp_pass;
+        // Adaptive INSERT — only reference must_change_password if it exists
+        if ($_has_mcp) {
+            $ins = $conn->prepare(
+                "INSERT INTO users (username,email,first_name,last_name,password_hash,role,must_change_password)
+                 VALUES (?,?,?,?,?,'student',1)"
+            );
         } else {
-            error_log('Failed to create student account for pre_reg_id=' . $new_pre_reg_id . ': ' . $conn->error);
-            $ins->close();
+            $ins = $conn->prepare(
+                "INSERT INTO users (username,email,first_name,last_name,password_hash,role)
+                 VALUES (?,?,?,?,?,'student')"
+            );
+        }
+        if (!$ins) {
+            $_cred_error = 'INSERT prepare failed: ' . $conn->error;
+            error_log('[BCP submit] ' . $_cred_error);
+        } else {
+            $ins->bind_param('sssss', $_username, $_use_email, $first, $last, $_hash);
+            if ($ins->execute()) {
+                $_new_uid = (int)$conn->insert_id;
+                $ins->close();
+                $ulk = $conn->prepare('UPDATE pre_registrations SET user_id=? WHERE id=?');
+                $ulk->bind_param('ii', $_new_uid, $new_pre_reg_id);
+                $ulk->execute(); $ulk->close();
+                $_cred_username = $_username;
+                $_cred_pass     = $_temp_pass;
+            } else {
+                $_cred_error = 'INSERT execute failed: ' . $ins->error;
+                error_log('[BCP submit] Failed to create student account for pre_reg_id='
+                    . $new_pre_reg_id . ': ' . $_cred_error);
+                $ins->close();
+            }
         }
     }
 
@@ -349,6 +378,7 @@ $_SESSION['enroll_ref']      = $saved_ref;
 $_SESSION['enroll_username'] = $_cred_username;
 $_SESSION['enroll_pass']     = $_cred_pass;
 $_SESSION['enroll_email_ok'] = $_cred_email_ok;
+$_SESSION['enroll_error']    = $_cred_error;
 
 header('Location: confirmation.php');
 exit;

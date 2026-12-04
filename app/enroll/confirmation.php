@@ -6,8 +6,10 @@ if (!$ref) { header('Location: index.php'); exit; }
 $cred_username = $_SESSION['enroll_username'] ?? '';
 $cred_pass     = $_SESSION['enroll_pass']     ?? '';
 $cred_email_ok = $_SESSION['enroll_email_ok'] ?? false;
+$cred_error   = $_SESSION['enroll_error']    ?? '';
 
-unset($_SESSION['enroll_ref'], $_SESSION['enroll_username'], $_SESSION['enroll_pass'], $_SESSION['enroll_email_ok']);
+unset($_SESSION['enroll_ref'], $_SESSION['enroll_username'], $_SESSION['enroll_pass'],
+      $_SESSION['enroll_email_ok'], $_SESSION['enroll_error']);
 
 $current_step = 7;
 include __DIR__ . '/header.php';
@@ -66,21 +68,32 @@ $logged_in = !empty($_SESSION['user_id']);
     </div>
     <?php else: ?>
     <!-- ── Fallback: account creation failed, show email notice ── -->
-    <div style="background:#eff6ff;border:1.5px solid #bfdbfe;border-radius:10px;
-                padding:20px 24px;margin:0 auto 24px;max-width:440px;text-align:left;">
+    <div style="background:<?= $cred_error ? '#fff1f2' : '#eff6ff' ?>;
+                border:1.5px solid <?= $cred_error ? '#fca5a5' : '#bfdbfe' ?>;
+                border-radius:10px;padding:20px 24px;margin:0 auto 24px;max-width:440px;text-align:left;">
       <div style="display:flex;align-items:flex-start;gap:14px;">
-        <i class="fa-solid fa-envelope"
-           style="font-size:1.4rem;color:#2563eb;flex-shrink:0;margin-top:3px;"></i>
-        <div>
-          <div style="font-size:.9rem;font-weight:700;color:#1a3a8c;margin-bottom:6px;">
-            Account setup pending
+        <i class="fa-solid <?= $cred_error ? 'fa-triangle-exclamation' : 'fa-envelope' ?>"
+           style="font-size:1.4rem;color:<?= $cred_error ? '#dc2626' : '#2563eb' ?>;flex-shrink:0;margin-top:3px;"></i>
+        <div style="width:100%;">
+          <div style="font-size:.9rem;font-weight:700;color:<?= $cred_error ? '#b91c1c' : '#1a3a8c' ?>;margin-bottom:6px;">
+            <?= $cred_error ? 'Account could not be created' : 'Account setup pending' ?>
           </div>
           <div style="font-size:.82rem;color:#555;line-height:1.65;">
+            <?php if ($cred_error): ?>
+            Your application was saved, but the account creation step failed.<br><br>
+            <span style="display:block;background:#fee2e2;border-radius:6px;padding:8px 12px;
+                         font-size:.72rem;color:#7f1d1d;font-family:monospace;
+                         word-break:break-word;margin-bottom:10px;">
+              <?= htmlspecialchars($cred_error) ?>
+            </span>
+            <span style="color:#888;">Please report this message to the administrator.</span>
+            <?php else: ?>
             Your application was submitted. An admin will process your account shortly.<br><br>
             <span style="color:#888;">
               <i class="fa-solid fa-clock"></i>
               Review typically takes <strong>1–3 business days</strong>.
             </span>
+            <?php endif; ?>
           </div>
         </div>
       </div>
