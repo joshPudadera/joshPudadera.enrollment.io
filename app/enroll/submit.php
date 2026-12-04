@@ -66,7 +66,7 @@ if ($atype === 'College') $year = '1st Year';
 $_schema_fixes = [
     "ALTER TABLE pre_registrations MODIFY COLUMN user_id INT UNSIGNED NULL DEFAULT NULL",
     "ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'",
-    "ALTER TABLE pre_registrations MODIFY COLUMN applicant_type ENUM('College','Senior High') DEFAULT NULL",
+    "ALTER TABLE pre_registrations MODIFY COLUMN applicant_type VARCHAR(30) DEFAULT NULL",
     "ALTER TABLE pre_registrations ADD COLUMN cross_status ENUM('Unchecked','Flagged','Cleared') NOT NULL DEFAULT 'Unchecked'",
     "ALTER TABLE pre_registrations ADD COLUMN student_type VARCHAR(30) DEFAULT NULL",
     "ALTER TABLE pre_registrations ADD COLUMN middle_name VARCHAR(100) DEFAULT NULL",

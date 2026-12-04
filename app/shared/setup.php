@@ -111,7 +111,7 @@ q($conn, "CREATE TABLE IF NOT EXISTS pre_registrations (
     course               VARCHAR(200) NOT NULL,
     year_level           VARCHAR(50)  NOT NULL,
     branch               VARCHAR(100) DEFAULT NULL,
-    applicant_type       ENUM('College','Senior High') DEFAULT NULL,
+    applicant_type       VARCHAR(30)  DEFAULT NULL,
     student_type         VARCHAR(30)  DEFAULT NULL,
     prev_school          VARCHAR(200) DEFAULT NULL,
     prev_school_address  VARCHAR(200) DEFAULT NULL,
@@ -332,7 +332,7 @@ $schema_alters = [
     "ALTER TABLE pre_registrations ADD COLUMN place_of_birth VARCHAR(200) DEFAULT NULL",
     "ALTER TABLE pre_registrations ADD COLUMN address VARCHAR(300) DEFAULT NULL",
     "ALTER TABLE pre_registrations ADD COLUMN branch VARCHAR(100) DEFAULT NULL",
-    "ALTER TABLE pre_registrations ADD COLUMN applicant_type ENUM('College','Senior High') DEFAULT NULL",
+    "ALTER TABLE pre_registrations ADD COLUMN applicant_type VARCHAR(30) DEFAULT NULL",
     "ALTER TABLE pre_registrations ADD COLUMN student_type VARCHAR(30) DEFAULT NULL",
     "ALTER TABLE pre_registrations ADD COLUMN prev_school_address VARCHAR(200) DEFAULT NULL",
     "ALTER TABLE pre_registrations ADD COLUMN grad_year VARCHAR(20) DEFAULT NULL",
@@ -386,6 +386,8 @@ $done[] = 'Column additions attempted (duplicates silently skipped)';
 $enum_fixes = [
     "ALTER TABLE pre_registrations MODIFY COLUMN status ENUM('Pending','Processing','Approved','Rejected','Enrolled') NOT NULL DEFAULT 'Pending'"
         => "pre_registrations.status includes 'Processing'",
+    "ALTER TABLE pre_registrations MODIFY COLUMN applicant_type VARCHAR(30) DEFAULT NULL"
+        => "pre_registrations.applicant_type changed to VARCHAR(30)",
     "ALTER TABLE users MODIFY COLUMN role ENUM('admin','student','staff') NOT NULL DEFAULT 'student'"
         => "users.role includes 'staff'",
     "ALTER TABLE waiting_list MODIFY COLUMN status ENUM('Waiting','Assigned','Promoted','Resolved') NOT NULL DEFAULT 'Waiting'"
