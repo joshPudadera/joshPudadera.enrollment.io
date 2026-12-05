@@ -190,7 +190,7 @@ if ($search) {
 // Sections — apply search filter
 $sections = [];
 $res = $conn->query(
-    "SELECT * FROM sections $where
+    "SELECT * FROM sections AS s $where
      ORDER BY course ASC, year_level ASC, section_code ASC"
 );
 if ($res) while ($r = $res->fetch_assoc()) {
