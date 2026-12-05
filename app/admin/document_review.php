@@ -681,7 +681,7 @@ document.querySelectorAll('.btn-generate-doc').forEach(function(btn) {
         if (btn.disabled) return;
         var pid  = btn.dataset.preRegId;
         var name = btn.dataset.name;
-        showConfirm('Generate the admission PDF for ' + name + '?', function() {
+        showConfirm('Generate the admission document for ' + name + '?', function() {
             var orig = btn.innerHTML;
             btn.disabled = true;
             btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generating…';
@@ -691,13 +691,14 @@ document.querySelectorAll('.btn-generate-doc').forEach(function(btn) {
                     var ct = r.headers.get('content-type') || '';
                     if (ct.indexOf('json') !== -1) return r.json().then(function(j){ throw new Error(j.error||'Generation failed'); });
                     if (!r.ok) throw new Error('Server error ' + r.status);
-                    return r.blob();
+                    return r.text();
                 })
-                .then(function(blob) {
-                    var url = URL.createObjectURL(blob);
+                .then(function(html) {
+                    var blob = new Blob([html], { type: 'text/html' });
+                    var url  = URL.createObjectURL(blob);
                     openPdfViewer(url, name, pid);
                     btn.disabled = false;
-                    btn.innerHTML = '<i class="fa-solid fa-file-pdf"></i> View PDF';
+                    btn.innerHTML = '<i class="fa-solid fa-file-lines"></i> View Document';
                     btn.style.background = '#16a34a';
                 })
                 .catch(function(err) {
@@ -713,10 +714,10 @@ function openPdfViewer(blobUrl, name, pid) {
     var frame = document.getElementById('pdfViewerFrame');
     if (!modal || !frame) return;
     frame.src = blobUrl;
-    document.getElementById('pdfViewerTitle').textContent = 'Admission PDF — ' + name;
+    document.getElementById('pdfViewerTitle').textContent = 'Admission Document — ' + name;
     modal.classList.add('active');
     modal.dataset.blobUrl  = blobUrl;
-    modal.dataset.fileName = 'admission_' + name.replace(/\s+/g,'_') + '_' + pid + '.pdf';
+    modal.dataset.fileName = 'admission_' + name.replace(/\s+/g,'_') + '_' + pid + '.html';
 }
 
 
