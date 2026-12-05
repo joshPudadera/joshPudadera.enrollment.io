@@ -426,20 +426,46 @@ $ACTIVE_NAV = 'redaction';
                   <div class="preview-pane-header" style="background:#fee2e2;color:#dc2626;">
                     <i class="fa-solid fa-eye-slash"></i> Original (PII visible — admin only)
                   </div>
+                  <?php
+                  $orig_ext = strtolower(pathinfo($doc['file_path'], PATHINFO_EXTENSION));
+                  $orig_is_img = in_array($orig_ext, ['jpg','jpeg','png','gif','webp']);
+                  ?>
+                  <?php if ($orig_is_img): ?>
                   <a href="<?= $orig_url ?>" target="_blank">
                     <img src="<?= $orig_url ?>" alt="Original"
-                         onerror="this.closest('.preview-pane').innerHTML='<div style=\'padding:20px;text-align:center;color:#aaa;font-size:.8rem;\'>Preview unavailable</div>'"/>
+                         onerror="this.closest('.preview-pane').querySelector('.preview-pane-header').insertAdjacentHTML('afterend','<div style=\'padding:16px;text-align:center;\'><a href=\'<?= $orig_url ?>\' target=\'_blank\' style=\'color:#2563eb;font-size:.8rem;\'>&#128065; Open file in new tab</a></div>');this.remove();"/>
                   </a>
+                  <?php else: ?>
+                  <div style="padding:20px;text-align:center;">
+                    <a href="<?= $orig_url ?>" target="_blank"
+                       style="color:#2563eb;font-size:.8rem;font-weight:600;">
+                      <i class="fa-solid fa-file"></i> Open file (<?= strtoupper($orig_ext) ?>)
+                    </a>
+                  </div>
+                  <?php endif; ?>
                 </div>
                 <div class="preview-pane">
                   <div class="preview-pane-header" style="background:#dcfce7;color:#16a34a;">
                     <i class="fa-solid fa-shield-halved"></i> Redacted (AI sees this)
                   </div>
                   <?php if ($red_url): ?>
+                  <?php
+                  $red_ext = strtolower(pathinfo($doc['redacted_path'] ?? '', PATHINFO_EXTENSION));
+                  $red_is_img = in_array($red_ext, ['jpg','jpeg','png','gif','webp']);
+                  ?>
+                  <?php if ($red_is_img): ?>
                   <a href="<?= $red_url ?>" target="_blank">
                     <img src="<?= $red_url ?>" alt="Redacted"
-                         onerror="this.closest('.preview-pane').innerHTML='<div style=\'padding:20px;text-align:center;color:#aaa;font-size:.8rem;\'>Redacted preview unavailable</div>'"/>
+                         onerror="this.closest('.preview-pane').querySelector('.preview-pane-header').insertAdjacentHTML('afterend','<div style=\'padding:16px;text-align:center;font-size:.8rem;color:#555;\'>Preview failed — <a href=\'<?= $red_url ?>\' target=\'_blank\' style=\'color:#2563eb;\'>open directly</a></div>');this.remove();"/>
                   </a>
+                  <?php else: ?>
+                  <div style="padding:20px;text-align:center;">
+                    <a href="<?= $red_url ?>" target="_blank"
+                       style="color:#2563eb;font-size:.8rem;font-weight:600;">
+                      <i class="fa-solid fa-file"></i> Open redacted file
+                    </a>
+                  </div>
+                  <?php endif; ?>
                   <div style="padding:6px 12px;font-size:.7rem;color:#16a34a;background:#f0fdf4;">
                     <i class="fa-solid fa-robot"></i> AI analyzed this copy
                     <?php if ($doc['ai_inspected_at']): ?>— <?= date('M d, Y g:i A', strtotime($doc['ai_inspected_at'])) ?><?php endif; ?>
@@ -450,13 +476,17 @@ $ACTIVE_NAV = 'redaction';
                     Redaction only applies to<br><strong>PSA Birth Certificates</strong>.
                   </div>
                   <?php else: ?>
-                  <div style="padding:28px;text-align:center;color:#aaa;font-size:.82rem;background:#f8fafc;">
+                  <div style="padding:28px;text-align:center;font-size:.82rem;background:#f8fafc;">
                     <?php if ($rs==='failed'): ?>
                     <i class="fa-solid fa-triangle-exclamation" style="color:#ef4444;font-size:1.3rem;display:block;margin-bottom:8px;"></i>
-                    Redaction failed — click Re-Redact above.
+                    <span style="color:#dc2626;">Redaction failed.</span><br>
+                    <span style="color:#888;font-size:.75rem;margin-top:6px;display:block;">
+                      This usually means Python or the Pillow library is unavailable on the server.
+                      Click <strong>Re-Redact</strong> above to retry.
+                    </span>
                     <?php else: ?>
                     <i class="fa-solid fa-clock" style="font-size:1.3rem;display:block;margin-bottom:8px;color:#f59e0b;"></i>
-                    Not yet redacted.
+                    <span style="color:#aaa;">Not yet redacted.</span>
                     <?php endif; ?>
                   </div>
                   <?php endif; ?>

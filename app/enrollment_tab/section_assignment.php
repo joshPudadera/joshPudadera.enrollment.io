@@ -36,7 +36,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'auto_
         $pre_reg_id_here = (int)$student['pre_reg_id'];
         $enrollment_id   = (int)$student['enrollment_id'];
 
-        // Find a section with space (count from enrollments — source of truth after Step 6)
+        // Find section with space — ORDER BY section_code ASC so we fill
+        // the first section completely before spilling into the next.
         $free = $conn->query(
             "SELECT s.section_code,
                     (SELECT COUNT(*) FROM enrollments en WHERE en.section = s.section_code) AS actual_count
@@ -45,7 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'auto_
                AND s.year_level = '" . $conn->real_escape_string($year_lv) . "'
                AND s.is_active = 1
              HAVING actual_count < 50
-             ORDER BY actual_count ASC
+             ORDER BY s.section_code ASC
              LIMIT 1"
         );
 
@@ -186,10 +187,10 @@ if ($search) {
                   OR s.adviser_name LIKE '%$esc%')";
 }
 
-// Sections — simple query avoids collation mismatch (Error 1267)
+// Sections — apply search filter
 $sections = [];
 $res = $conn->query(
-    "SELECT * FROM sections WHERE is_active = 1
+    "SELECT * FROM sections $where
      ORDER BY course ASC, year_level ASC, section_code ASC"
 );
 if ($res) while ($r = $res->fetch_assoc()) {
