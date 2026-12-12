@@ -29,8 +29,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'rered
             "SELECT id, file_path, document_type FROM enrollment_documents WHERE id=$doc_id LIMIT 1"
         )->fetch_assoc();
         if ($row) {
-            if ($row['document_type'] !== 'BirthCertificate') {
-                $action_err = "Only PSA Birth Certificates are redacted and AI-inspected.";
+            if (!in_array($row['document_type'], ['BirthCertificate','ReportCard','Form137'])) {
+                $action_err = "Only Birth Certificates, Report Cards, and Form 137s can be redacted.";
             } else {
                 require_once __DIR__ . '/../shared/redact_document.php';
                 require_once __DIR__ . '/../shared/ai_inspect.php';
@@ -368,7 +368,7 @@ $ACTIVE_NAV = 'redaction';
                 <span class="ai-verdict ai-none"><i class="fa-solid fa-robot"></i> No AI result</span>
                 <?php endif; ?>
                 <!-- Re-Redact button -->
-                <?php if ($doc['document_type']==='BirthCertificate' && $rs!=='done'): ?>
+                <?php if (in_array($doc['document_type'], ['BirthCertificate','ReportCard','Form137']) && $rs!=='done'): ?>
                 <form method="POST" style="display:inline;">
                   <input type="hidden" name="action"   value="reredact"/>
                   <input type="hidden" name="doc_id"   value="<?= $doc['id'] ?>"/>

@@ -128,7 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['doc_file']) && $pre_
             // Redaction for birth certs (optional — skip gracefully if not available)
             $redacted_path    = '';
             $redaction_status = 'skipped';
-            if ($doc_type === 'BirthCertificate'
+            if (in_array($doc_type, ['BirthCertificate', 'ReportCard', 'Form137'])
                 && file_exists(__DIR__ . '/../shared/redact_document.php')) {
                 require_once __DIR__ . '/../shared/redact_document.php';
                 $redact_result = redact_document($dest, $doc_type);
@@ -159,12 +159,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['doc_file']) && $pre_
                 $new_doc_id = (int)$conn->insert_id;
                 $msg = $file['name'] . ' uploaded successfully.';
 
-                // Auto AI inspection for birth certs
-                if ($doc_type === 'BirthCertificate' && $redaction_status === 'done' && $redacted_path
+                // Auto AI inspection for birth certs, report cards, and Form 137
+                if (in_array($doc_type, ['BirthCertificate', 'ReportCard', 'Form137']) && $redaction_status === 'done' && $redacted_path
                     && file_exists(__DIR__ . '/../shared/ai_inspect.php')) {
                     require_once __DIR__ . '/../shared/ai_inspect.php';
                     $ai_result = ai_inspect_document(
-                        $dest, 'BirthCertificate',
+                        $dest, $doc_type,
                         __DIR__ . '/uploads/' . basename($redacted_path)
                     );
                     if (!empty($ai_result['success'])) {

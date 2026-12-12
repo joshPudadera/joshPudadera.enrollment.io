@@ -61,6 +61,7 @@ function ai_inspect_document(string $abs_path, string $doc_type, string $redacte
     $doc_label = match ($doc_type) {
         'BirthCertificate' => 'Philippine PSA Certificate of Live Birth (Municipal Form No. 102)',
         'ReportCard'       => 'Philippine high school Form 138 (Report Card)',
+        'Form137'          => 'Philippine DepEd Form 137 (Transcript of Records / Permanent Record)',
         'GoodMoral'        => 'Certificate of Good Moral Character from a Philippine school',
         default            => 'Philippine official document',
     };
@@ -96,6 +97,21 @@ Check the following structural elements:
 6. Signature lines for adviser and principal present
 7. Dry seal impression or stamp visible
 8. No signs of grade tampering (inconsistent ink, erased cells)
+TXT,
+
+        'Form137' => <<<'TXT'
+Check the following structural elements (PII values are blacked out — focus only on form structure):
+1. "Department of Education" (DepEd) header or school name/letterhead at top
+2. "FORM 137" or "TRANSCRIPT OF RECORDS" or "PERMANENT RECORD" label visible
+3. School name, address, and division present in header
+4. Student information section at top (fields for name, LRN, DOB, sex — values redacted)
+5. Subject/learning area column with grade table present
+6. Grading periods or quarters (Q1/Q2/Q3/Q4) or semesters visible as column headers
+7. Final/General Average row present in the grade table
+8. Attendance section present
+9. Certification section at bottom with school head signature line
+10. No signs of grade tampering (inconsistent ink, erased or overwritten cells, misaligned numbers)
+11. DepEd logo or school seal visible
 TXT,
 
         'GoodMoral' => <<<'TXT'
